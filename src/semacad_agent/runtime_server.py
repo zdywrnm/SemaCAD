@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import os
+from pathlib import Path
+import socket
+
+from semacad_core.ipc import receive_frame, response_error, response_ok, send_frame, validate_request
+
+from .keychain import MacKeychainStore
+from .runtime import AgentRuntimeService
+
+
+def read_session_key(fd: int) -> str:
+    raw = os.read(fd, 64)
+    os.close(fd)
+    if len(raw) != 32:
+        raise RuntimeError("session secret pipe must contain exactly 32 bytes")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def serve(socket_path: Path, session_key: str, service: AgentRuntimeService) -> None:
+    socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(socket_path.parent, 0o700)
+    if socket_path.exists():
+        raise RuntimeError("refusing to replace existing Agent Runtime socket")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(str(socket_path))
+        os.chmod(socket_path, 0o600)
+        server.listen(4)
+        while True:
+            connection, _ = server.accept()
+            with connection:
+                request_id = "unknown"
+                try:
+                    raw = receive_frame(connection)
+                    request_id = str(raw.get("requestId", "unknown"))
+                    request = validate_request(raw, session_key)
+                    result = service.dispatch(request["method"], request["params"])
+                    send_frame(connection, response_ok(request["requestId"], result))
+                except Exception as error:
+                    send_frame(connection, response_error(request_id, error))
+    finally:
+        server.close()
+        try:
+            socket_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--socket", required=True, type=Path)
+    parser.add_argument("--secret-fd", required=True, type=int)
+    arguments = parser.parse_args()
+    session_key = read_session_key(arguments.secret_fd)
+    serve(arguments.socket, session_key, AgentRuntimeService(MacKeychainStore()))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

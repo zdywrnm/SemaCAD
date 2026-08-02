@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "semacad.capabilities.v1",
+  "levels": {
+    "L0": [
+      "inspect_document",
+      "inspect_object",
+      "inspect_selection",
+      "get_diagnostics",
+      "get_capabilities"
+    ],
+    "L1": [
+      "measure_distance",
+      "measure_radius",
+      "measure_angle",
+      "inspect_sketch_constraints",
+      "resolve_reference_candidates"
+    ],
+    "L2": [
+      "create_body",
+      "create_datum_plane",
+      "create_sketch",
+      "add_sketch_geometry",
+      "add_sketch_constraints",
+      "edit_sketch",
+      "create_pad",
+      "create_pocket",
+      "create_revolve",
+      "create_hole",
+      "create_fillet",
+      "create_chamfer",
+      "create_mirror",
+      "create_linear_pattern",
+      "create_polar_pattern",
+      "set_parameter",
+      "set_expression",
+      "delete_leaf_feature"
+    ],
+    "L3": [
+      "recipe_fully_constrained_rectangle_pad",
+      "recipe_positioned_hole_pattern"
+    ],
+    "L4_LOCAL_ONLY": [
+      "mint_approval",
+      "commit_manifest",
+      "undo",
+      "create_checkpoint",
+      "save",
+      "save_as",
+      "export",
+      "choose_file"
+    ]
+  },
+  "providerVisibleLevels": ["L0", "L1", "L2", "L3"],
+  "providerExecutableLevels": ["L0", "L1"],
+  "providerProposalOnlyLevels": ["L2", "L3"],
+  "disabledCapabilities": {
+    "edit_sketch": "persistentGeometryAliases"
+  },
+  "formalDocumentWriteAuthority": "DocumentGateway"
+}

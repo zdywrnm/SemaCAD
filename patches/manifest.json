@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "semacad.freecad-patches.v1",
+  "freecadCommit": "145529fe741292ff0b3977a01195bf0247425794",
+  "patches": [],
+  "note": "V1 development overlay currently requires no source-level FreeCAD patches. Branding and Workbench files are maintained separately."
+}

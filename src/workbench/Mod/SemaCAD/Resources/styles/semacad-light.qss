@@ -1,0 +1,61 @@
+/* semaCAD-theme */
+#SemaCADHome {
+  background: #f7faf9;
+  color: #18343c;
+}
+#SemaEyebrow {
+  color: #268b82;
+  font-size: 13px;
+  font-weight: 600;
+}
+#SemaHeroTitle {
+  color: #18343c;
+  font-size: 30px;
+  font-weight: 650;
+}
+#SemaHeroSubtitle {
+  color: #536d73;
+  font-size: 15px;
+  line-height: 1.5;
+}
+#SemaPrimaryButton,
+#SemaConfirmButton {
+  background: #197d74;
+  border: 1px solid #197d74;
+  border-radius: 7px;
+  color: white;
+  padding: 8px 14px;
+}
+#SemaPrimaryButton:hover,
+#SemaConfirmButton:hover {
+  background: #146c65;
+}
+#SemaConfirmButton:disabled {
+  background: #b9c7c5;
+  border-color: #b9c7c5;
+}
+#SemaDocumentStatus {
+  color: #18343c;
+  font-size: 14px;
+  font-weight: 600;
+}
+#SemaPrivacyLabel {
+  color: #687e82;
+  font-size: 12px;
+}
+QGroupBox {
+  border: 1px solid #d5e1df;
+  border-radius: 10px;
+  margin-top: 12px;
+  padding: 14px;
+  font-weight: 600;
+}
+QGroupBox::title {
+  subcontrol-origin: margin;
+  left: 12px;
+  padding: 0 5px;
+}
+QPushButton[semaRecent="true"] {
+  color: #197d74;
+  text-align: left;
+}

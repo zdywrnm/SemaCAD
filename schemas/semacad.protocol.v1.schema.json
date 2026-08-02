@@ -1,0 +1,629 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://semacad.local/schemas/semacad.protocol.v1.schema.json",
+  "title": "semaCAD Protocol V1",
+  "oneOf": [
+    { "$ref": "#/$defs/SemaSnapshot" },
+    { "$ref": "#/$defs/ProviderContext" },
+    { "$ref": "#/$defs/CandidatePlan" },
+    { "$ref": "#/$defs/OperationManifest" },
+    { "$ref": "#/$defs/PreviewBundle" },
+    { "$ref": "#/$defs/ApprovalClaims" },
+    { "$ref": "#/$defs/CommitResult" }
+  ],
+  "$defs": {
+    "SchemaVersion": { "const": "semacad.protocol.v1" },
+    "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "Quantity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimension", "siValue"],
+      "properties": {
+        "dimension": {
+          "enum": ["length", "angle", "area", "volume", "dimensionless"]
+        },
+        "siValue": {
+          "type": "string",
+          "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]*[1-9])?$"
+        }
+      }
+    },
+    "SemaRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "documentInstanceId", "baseRevision", "expectedCardinality"],
+      "properties": {
+        "kind": { "enum": ["identity", "selector"] },
+        "documentInstanceId": { "type": "string", "minLength": 1 },
+        "baseRevision": { "type": "integer", "minimum": 0 },
+        "objectName": { "type": "string", "minLength": 1 },
+        "objectType": { "type": "string", "minLength": 1 },
+        "bodyName": { "type": "string", "minLength": 1 },
+        "mappedElement": { "type": "string", "minLength": 1 },
+        "sourceFeature": { "type": "string", "minLength": 1 },
+        "selector": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string" },
+            "label": { "type": "string" },
+            "typeId": { "type": "string" },
+            "bodyName": { "type": "string" },
+            "supportedForWrite": { "type": "boolean" }
+          }
+        },
+        "expectedCardinality": { "type": "integer", "minimum": 1 },
+        "geometrySignature": { "type": "object" },
+        "adjacencySignature": { "type": "object" },
+        "tolerance": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "identity" } } },
+          "then": { "required": ["objectName"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "selector" } } },
+          "then": { "required": ["selector"] }
+        }
+      ]
+    },
+    "Point2D": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "$ref": "#/$defs/Quantity" },
+        "y": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "SketchGeometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "geometryId", "start", "end"],
+          "properties": {
+            "kind": { "const": "line" },
+            "geometryId": { "type": "string" },
+            "start": { "$ref": "#/$defs/Point2D" },
+            "end": { "$ref": "#/$defs/Point2D" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "geometryId", "points", "closed"],
+          "properties": {
+            "kind": { "const": "polyline" },
+            "geometryId": { "type": "string" },
+            "points": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/Point2D" } },
+            "closed": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "geometryId", "origin", "width", "height"],
+          "properties": {
+            "kind": { "const": "rectangle" },
+            "geometryId": { "type": "string" },
+            "origin": { "$ref": "#/$defs/Point2D" },
+            "width": { "$ref": "#/$defs/Quantity" },
+            "height": { "$ref": "#/$defs/Quantity" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "geometryId", "center", "radius"],
+          "properties": {
+            "kind": { "const": "circle" },
+            "geometryId": { "type": "string" },
+            "center": { "$ref": "#/$defs/Point2D" },
+            "radius": { "$ref": "#/$defs/Quantity" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "geometryId", "center", "radius", "startAngle", "endAngle"],
+          "properties": {
+            "kind": { "const": "arc" },
+            "geometryId": { "type": "string" },
+            "center": { "$ref": "#/$defs/Point2D" },
+            "radius": { "$ref": "#/$defs/Quantity" },
+            "startAngle": { "$ref": "#/$defs/Quantity" },
+            "endAngle": { "$ref": "#/$defs/Quantity" }
+          }
+        }
+      ]
+    },
+    "ConstraintRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["geometryId"],
+      "properties": {
+        "geometryId": { "type": "string" },
+        "position": { "enum": ["start", "end", "center", "whole"] }
+      }
+    },
+    "SketchConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "constraintId", "references"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "coincidence", "horizontal", "vertical", "parallel", "perpendicular",
+            "tangent", "equal", "symmetric", "distance", "distanceX", "distanceY",
+            "radius", "diameter", "angle"
+          ]
+        },
+        "constraintId": { "type": "string" },
+        "references": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ConstraintRef" } },
+        "value": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "BaseArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ReferenceOrStandardPlane": {
+      "oneOf": [
+        { "enum": ["XY_Plane", "XZ_Plane", "YZ_Plane"] },
+        { "$ref": "#/$defs/SemaRef" }
+      ]
+    },
+    "Axis": {
+      "oneOf": [
+        { "enum": ["X_Axis", "Y_Axis", "Z_Axis", "Horizontal_Axis", "Vertical_Axis"] },
+        { "$ref": "#/$defs/SemaRef" }
+      ]
+    },
+    "DatumPlaneArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "support"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "support": { "$ref": "#/$defs/ReferenceOrStandardPlane" },
+        "offset": { "$ref": "#/$defs/Quantity" },
+        "mapMode": { "enum": ["FlatFace", "ObjectXY", "Deactivated"] }
+      }
+    },
+    "SketchArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "supportPlane"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "supportPlane": { "$ref": "#/$defs/ReferenceOrStandardPlane" },
+        "mapMode": { "enum": ["FlatFace", "Support", "Deactivated"] }
+      }
+    },
+    "EditSketchArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sketch"],
+      "properties": {
+        "sketch": { "type": "string" },
+        "geometryEdits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation", "geometryId"],
+            "properties": {
+              "operation": { "enum": ["replace", "delete"] },
+              "geometryId": { "type": "string" },
+              "geometry": { "$ref": "#/$defs/SketchGeometry" }
+            }
+          }
+        },
+        "constraintEdits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["operation", "constraintId"],
+            "properties": {
+              "operation": { "enum": ["replace", "delete"] },
+              "constraintId": { "type": "string" },
+              "constraint": { "$ref": "#/$defs/SketchConstraint" }
+            }
+          }
+        }
+      }
+    },
+    "LinearFeatureArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "sketch", "length"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "sketch": { "type": "string" },
+        "length": { "$ref": "#/$defs/Quantity" },
+        "reversed": { "type": "boolean" },
+        "midplane": { "type": "boolean" }
+      }
+    },
+    "PocketArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "sketch"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "sketch": { "type": "string" },
+        "length": { "$ref": "#/$defs/Quantity" },
+        "reversed": { "type": "boolean" },
+        "midplane": { "type": "boolean" },
+        "throughAll": { "type": "boolean" }
+      }
+    },
+    "RevolveArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "sketch", "angle", "axis"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "sketch": { "type": "string" },
+        "angle": { "$ref": "#/$defs/Quantity" },
+        "axis": { "$ref": "#/$defs/Axis" },
+        "reversed": { "type": "boolean" }
+      }
+    },
+    "HoleArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "sketch", "diameter", "depth"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "sketch": { "type": "string" },
+        "diameter": { "$ref": "#/$defs/Quantity" },
+        "depth": { "$ref": "#/$defs/Quantity" },
+        "cutType": { "enum": ["Dimension", "ThroughAll"] }
+      }
+    },
+    "EdgeFeatureArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "base", "edges"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "base": { "type": "string" },
+        "edges": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/SemaRef" } },
+        "radius": { "$ref": "#/$defs/Quantity" },
+        "size": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "MirrorArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "features", "plane"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "features": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "plane": { "$ref": "#/$defs/ReferenceOrStandardPlane" }
+      }
+    },
+    "LinearPatternArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "features", "direction", "occurrences", "spacing"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "features": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "direction": { "$ref": "#/$defs/Axis" },
+        "occurrences": { "type": "integer", "minimum": 2 },
+        "spacing": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "PolarPatternArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nameHint", "label", "features", "axis", "occurrences", "angle"],
+      "properties": {
+        "nameHint": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+        "label": { "type": "string" },
+        "features": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "axis": { "$ref": "#/$defs/Axis" },
+        "occurrences": { "type": "integer", "minimum": 2 },
+        "angle": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "SetParameterArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object", "property", "value"],
+      "properties": {
+        "object": { "type": "string" },
+        "property": { "type": "string" },
+        "value": { "$ref": "#/$defs/Quantity" }
+      }
+    },
+    "SetExpressionArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object", "property", "expression"],
+      "properties": {
+        "object": { "type": "string" },
+        "property": { "type": "string" },
+        "expression": { "type": "string", "minLength": 1 }
+      }
+    },
+    "DeleteLeafArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object"],
+      "properties": { "object": { "type": "string" } }
+    },
+    "Operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "targetBody", "arguments", "readRefs", "writeNames"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "create_body", "create_datum_plane", "create_sketch", "add_sketch_geometry",
+            "add_sketch_constraints", "edit_sketch", "create_pad", "create_pocket",
+            "create_revolve", "create_hole", "create_fillet", "create_chamfer",
+            "create_mirror", "create_linear_pattern", "create_polar_pattern",
+            "set_parameter", "set_expression", "delete_leaf_feature"
+          ]
+        },
+        "targetBody": { "type": "string", "minLength": 1 },
+        "arguments": { "type": "object" },
+        "readRefs": { "type": "array", "items": { "$ref": "#/$defs/SemaRef" } },
+        "writeNames": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "create_body" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/BaseArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_datum_plane" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/DatumPlaneArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_sketch" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/SketchArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "add_sketch_geometry" } } },
+          "then": {
+            "properties": {
+              "arguments": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sketch", "geometry"],
+                "properties": {
+                  "sketch": { "type": "string" },
+                  "geometry": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/SketchGeometry" } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "add_sketch_constraints" } } },
+          "then": {
+            "properties": {
+              "arguments": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sketch", "constraints"],
+                "properties": {
+                  "sketch": { "type": "string" },
+                  "constraints": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/SketchConstraint" } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "edit_sketch" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/EditSketchArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_pad" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/LinearFeatureArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_pocket" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/PocketArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_revolve" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/RevolveArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_hole" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/HoleArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_fillet" } } },
+          "then": {
+            "properties": { "arguments": { "allOf": [{ "$ref": "#/$defs/EdgeFeatureArgs" }, { "required": ["radius"] }] } }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_chamfer" } } },
+          "then": {
+            "properties": { "arguments": { "allOf": [{ "$ref": "#/$defs/EdgeFeatureArgs" }, { "required": ["size"] }] } }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_mirror" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/MirrorArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_linear_pattern" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/LinearPatternArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "create_polar_pattern" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/PolarPatternArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "set_parameter" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/SetParameterArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "set_expression" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/SetExpressionArgs" } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "delete_leaf_feature" } } },
+          "then": { "properties": { "arguments": { "$ref": "#/$defs/DeleteLeafArgs" } } }
+        }
+      ]
+    },
+    "SnapshotObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label", "typeId", "dependencies", "properties", "expressions", "supportedForWrite", "diagnostics"],
+      "properties": {
+        "name": { "type": "string" },
+        "label": { "type": "string" },
+        "typeId": { "type": "string" },
+        "bodyName": { "type": "string" },
+        "dependencies": { "type": "array", "items": { "type": "string" } },
+        "properties": { "type": "object" },
+        "expressions": { "type": "object", "additionalProperties": { "type": "string" } },
+        "shapeSummary": { "type": "object" },
+        "supportedForWrite": { "type": "boolean" },
+        "diagnostics": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "SemaSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "documentInstanceId", "baseRevision", "objects", "selection", "activeBody", "diagnostics", "versionMatrix", "hasExternalLinks"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "documentInstanceId": { "type": "string" },
+        "baseRevision": { "type": "integer", "minimum": 0 },
+        "objects": { "type": "array", "items": { "$ref": "#/$defs/SnapshotObject" } },
+        "selection": { "type": "array", "items": { "$ref": "#/$defs/SemaRef" } },
+        "activeBody": { "type": ["string", "null"] },
+        "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "versionMatrix": { "type": "object", "additionalProperties": { "type": "string" } },
+        "sourceDigest": { "$ref": "#/$defs/Sha256" },
+        "hasExternalLinks": { "type": "boolean" }
+      }
+    },
+    "ProviderContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "taskId", "documentInstanceId", "baseRevision", "objects", "boundRefs", "capabilities", "disclosureCategories"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "taskId": { "type": "string" },
+        "documentInstanceId": { "type": "string" },
+        "baseRevision": { "type": "integer", "minimum": 0 },
+        "objects": { "type": "array", "items": { "type": "object" } },
+        "boundRefs": { "type": "array", "items": { "$ref": "#/$defs/SemaRef" } },
+        "capabilities": { "type": "array", "items": { "type": "string" } },
+        "disclosureCategories": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "CandidatePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "taskId", "summary", "proposedOperations", "clarificationQuestions"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "taskId": { "type": "string" },
+        "summary": { "type": "string" },
+        "proposedOperations": { "type": "array", "items": { "$ref": "#/$defs/Operation" } },
+        "clarificationQuestions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "OperationManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "operationId", "documentInstanceId", "baseRevision", "baseFingerprint", "readSet", "writeSet", "operations", "invariants", "versionMatrix", "assistantConditions"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "operationId": { "type": "string", "format": "uuid" },
+        "documentInstanceId": { "type": "string" },
+        "baseRevision": { "type": "integer", "minimum": 0 },
+        "baseFingerprint": { "$ref": "#/$defs/Sha256" },
+        "readSet": { "type": "array", "items": { "$ref": "#/$defs/SemaRef" } },
+        "writeSet": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "operations": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Operation" } },
+        "invariants": { "type": "array", "items": { "type": "string" } },
+        "versionMatrix": { "type": "object", "additionalProperties": { "type": "string" } },
+        "assistantConditions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "PreviewBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "operationId", "manifestHash", "baseFingerprint", "previewResultFingerprint", "featureDiff", "parameterDiff", "diagnostics", "postconditions"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "operationId": { "type": "string" },
+        "manifestHash": { "$ref": "#/$defs/Sha256" },
+        "baseFingerprint": { "$ref": "#/$defs/Sha256" },
+        "previewResultFingerprint": { "$ref": "#/$defs/Sha256" },
+        "featureDiff": { "type": "array", "items": { "type": "object" } },
+        "parameterDiff": { "type": "array", "items": { "type": "object" } },
+        "diagnostics": { "type": "array", "items": { "type": "object" } },
+        "postconditions": { "type": "array", "items": { "type": "object" } },
+        "previewArtifact": { "type": "string" }
+      }
+    },
+    "ApprovalClaims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "documentInstanceId", "operationId", "baseFingerprint", "manifestHash", "previewResultFingerprint", "nonce", "issuedAt", "expiresAt"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "documentInstanceId": { "type": "string" },
+        "operationId": { "type": "string" },
+        "baseFingerprint": { "$ref": "#/$defs/Sha256" },
+        "manifestHash": { "$ref": "#/$defs/Sha256" },
+        "previewResultFingerprint": { "$ref": "#/$defs/Sha256" },
+        "nonce": { "type": "string" },
+        "issuedAt": { "type": "integer" },
+        "expiresAt": { "type": "integer" }
+      }
+    },
+    "CommitResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "status", "operationId", "manifestHash", "recovered"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/SchemaVersion" },
+        "status": { "enum": ["committed", "blocked", "recovered"] },
+        "operationId": { "type": "string" },
+        "manifestHash": { "$ref": "#/$defs/Sha256" },
+        "resultFingerprint": { "$ref": "#/$defs/Sha256" },
+        "preCheckpoint": { "type": "string" },
+        "postCheckpoint": { "type": "string" },
+        "error": { "type": "object" },
+        "recovered": { "type": "boolean" }
+      }
+    }
+  }
+}
