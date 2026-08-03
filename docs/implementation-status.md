@@ -5,11 +5,14 @@
 ## 已有可执行证据
 
 - 纯 Python 协议、安全、存储、Provider、L3 recipe、品牌与 Worker 负例测试
-  81/81 通过。
+  86/86 通过。
 - 独立仓库、FreeCAD 1.1.3 tag/commit/arm64 DMG SHA-256 锁定。
 - 严格协议类型、JSON Schema、SI 十进制定点字符串与语义指纹。
 - ProviderContext 最小披露、SemaRef 失败关闭、一个 Manifest 一个 Body。
 - 本地 UDS helper 握手、会话密钥、长度分帧、未知字段拒绝。
+- Agent Runtime 绑定启动它的 FreeCAD 主进程 PID；即使 GUI 退出阶段未执行
+  Python `aboutToQuit` 回调，空闲 helper 也会检测父进程消失、退出并清理 socket，
+  避免本地 Runtime 成为长期孤立进程。
 - macOS Keychain 原生 Security.framework 适配器；测试不写真实 Key。
 - DeepSeek V4 Flash 是正式默认模型；Thinking/tool-call 契约、`reasoning_content`
   回传、按需 L2 Schema、最多三轮本地诊断修订和 L3 recipe 工具均已接通。

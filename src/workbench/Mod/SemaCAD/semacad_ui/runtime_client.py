@@ -65,6 +65,8 @@ class AgentRuntimeClient:
                     str(self.socket_path),
                     "--secret-fd",
                     str(read_fd),
+                    "--parent-pid",
+                    str(os.getpid()),
                 ],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,

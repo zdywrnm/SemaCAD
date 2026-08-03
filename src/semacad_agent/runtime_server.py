@@ -20,7 +20,17 @@ def read_session_key(fd: int) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
-def serve(socket_path: Path, session_key: str, service: AgentRuntimeService) -> None:
+def parent_process_is_alive(expected_pid: int) -> bool:
+    return expected_pid > 1 and os.getppid() == expected_pid
+
+
+def serve(
+    socket_path: Path,
+    session_key: str,
+    service: AgentRuntimeService,
+    *,
+    parent_pid: int,
+) -> None:
     socket_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(socket_path.parent, 0o700)
     if socket_path.exists():
@@ -30,8 +40,14 @@ def serve(socket_path: Path, session_key: str, service: AgentRuntimeService) -> 
         server.bind(str(socket_path))
         os.chmod(socket_path, 0o600)
         server.listen(4)
+        server.settimeout(1.0)
         while True:
-            connection, _ = server.accept()
+            if not parent_process_is_alive(parent_pid):
+                return
+            try:
+                connection, _ = server.accept()
+            except socket.timeout:
+                continue
             with connection:
                 request_id = "unknown"
                 try:
@@ -62,9 +78,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", required=True, type=Path)
     parser.add_argument("--secret-fd", required=True, type=int)
+    parser.add_argument("--parent-pid", required=True, type=int)
     arguments = parser.parse_args()
     session_key = read_session_key(arguments.secret_fd)
-    serve(arguments.socket, session_key, AgentRuntimeService(MacKeychainStore()))
+    serve(
+        arguments.socket,
+        session_key,
+        AgentRuntimeService(MacKeychainStore()),
+        parent_pid=arguments.parent_pid,
+    )
     return 0
 
 
