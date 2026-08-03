@@ -37,6 +37,10 @@ class BrandingTests(unittest.TestCase):
             "share/semaCAD/branding/semacad-splash.png",
         )
         self.assertNotIn("freecadsplash", fields.values())
+        self.assertEqual(
+            fields["MaintainerUrl"],
+            "https://github.com/zdywrnm/SemaCAD",
+        )
 
     def test_workbench_disables_bytecode_writes_inside_signed_bundle(self) -> None:
         module = ROOT / "src/workbench/Mod/SemaCAD"
@@ -67,6 +71,23 @@ class BrandingTests(unittest.TestCase):
         ):
             source = (ROOT / "scripts" / script_name).read_text(encoding="utf-8")
             self.assertNotIn("/Applications/FreeCAD.app", source)
+
+    def test_release_script_promotes_development_metadata_before_signing(self) -> None:
+        signer = (ROOT / "scripts/sign_release.sh").read_text(encoding="utf-8")
+        verifier = (ROOT / "scripts/verify_release_bundle.sh").read_text(
+            encoding="utf-8"
+        )
+        signing_call = signer.index('"${REPO_DIR}/scripts/sign_macos_bundle.py"')
+        self.assertLess(
+            signer.index("Set :CFBundleIdentifier com.semacad.desktop"),
+            signing_call,
+        )
+        self.assertLess(
+            signer.index("packaging/macos/branding.xml"),
+            signing_call,
+        )
+        self.assertIn("bundle identifier is not com.semacad.desktop", verifier)
+        self.assertIn("bundle version is not numeric x.y.z", verifier)
 
 
 if __name__ == "__main__":

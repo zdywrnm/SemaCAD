@@ -43,6 +43,8 @@ Developer ID：
 ```
 
 公证脚本只接受预先保存在 macOS Keychain 的 `notarytool` profile，不接受明文 Apple 凭据。
+发行签名脚本会在签名前把开发构建提升为 `com.semacad.desktop`、数字版本号和
+公开维护地址，并由发行校验再次拒绝 `.dev` 元数据、缺失时间戳或不安全权限。
 
 ## 目录
 

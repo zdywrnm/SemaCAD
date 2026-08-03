@@ -30,6 +30,13 @@
 - 从纯净 DMG 生成未压缩逻辑体积 5.0 GB 的单一 `semaCAD.app`；1,832 个主
   Runtime 唯一 Mach-O
   由内向外使用 Apple Development 证书及 Hardened Runtime 签名，并通过严格签名树校验。
+- `semaCAD-0.1.0.app` 已由内向外完成 1,832 个唯一 Mach-O 的 Developer ID
+  Application 签名，主 App 与 Shadow helper 均具备 Hardened Runtime 和 Apple
+  secure timestamp；主 App 标识为 `com.semacad.desktop`，helper 标识为
+  `com.semacad.desktop.shadow-worker`，后者只有 App Sandbox 权限且无网络权限。
+- 正式候选 DMG `semaCAD-0.1.0-macOS-arm64.dmg` 已生成并通过磁盘映像 CRC、
+  只读挂载、Applications 链接和内层 App 严格签名检查；大小 1,731,913,038 字节，
+  SHA-256 为 `4fe7729f09e4ea9fea82a5252902aba34f5016d688a986b87286f3ed11d63779`。
 - 30 个多样化确定性正例（10 个新零件、20 个既有 FCStd 修改）已逐项对应
   Beta 目录，覆盖完整冻结 L2 特征链、表达式、叶删除、选面新增、原生草图编辑
   和 typed 参数；每项在无网络沙箱 helper 中重放三次，共 90 次结果指纹一致，
@@ -52,11 +59,10 @@
 
 ## 明确未完成或阻塞
 
-- Developer ID Application 身份
-  `Developer ID Application: dingyi zhao (MRDBK9Y6TF)` 已安装且可被 Keychain
-  枚举，但临时 Mach-O 签名仍阻塞在私钥签名调用；尚未授权 `/usr/bin/codesign`
-  使用该私钥。另无已确认的 `notarytool` profile，因此仍没有可分发、公证或
-  Gatekeeper 通过的 DMG。
+- Developer ID 签名与 DMG 已完成，但 Keychain 中尚无 `semacad-notary-profile`；
+  `notarytool history` 返回未找到 profile。当前 Gatekeeper 正确识别 App 为
+  `Unnotarized Developer ID`，DMG 尚无 Apple 公证票据、staple 和最终 `spctl`
+  通过证据，因此仍不可对外发行。
 - 自然语言基准已达到 90%，但 `existing-12`、`existing-13`、`existing-14` 和
   `existing-17` 共 9 次失败（8 次 `VALIDATION_FAILED`、1 次 `WORKER_CRASHED`）。
   全链路延迟中位数 8.9065 秒、P95 381.682 秒、最大 495.544 秒，长尾主要出现在

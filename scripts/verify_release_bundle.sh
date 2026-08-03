@@ -22,6 +22,17 @@ if [[ "${SIGN_DETAILS}" != *"Timestamp="* || "${SIGN_DETAILS}" == *"Timestamp=no
   print -u2 "Release gate failed: secure timestamp is missing"
   exit 20
 fi
+PLIST="${APP}/Contents/Info.plist"
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")
+BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
+if [[ "${BUNDLE_ID}" != "com.semacad.desktop" ]]; then
+  print -u2 "Release gate failed: bundle identifier is not com.semacad.desktop"
+  exit 24
+fi
+if [[ "${BUNDLE_VERSION}" != <->.<->.<-> ]]; then
+  print -u2 "Release gate failed: bundle version is not numeric x.y.z"
+  exit 25
+fi
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then
   print -u2 "Release gate failed: get-task-allow is present"
@@ -32,9 +43,15 @@ if [[ "${ENTITLEMENTS}" == *"com.apple.security.cs.disable-library-validation"* 
   exit 12
 fi
 HELPER="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/MacOS/semacad-shadow-worker"
+HELPER_PLIST="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Info.plist"
 if [[ ! -x "${HELPER}" ]]; then
   print -u2 "Release gate failed: Shadow Worker helper is missing"
   exit 13
+fi
+if ! /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${HELPER_PLIST}" | \
+      rg -qx 'com\.semacad\.desktop\.shadow-worker'; then
+  print -u2 "Release gate failed: Shadow Worker bundle identifier is invalid"
+  exit 26
 fi
 if [[ ! -f "${APP}/Contents/Resources/share/doc/FreeCAD/LICENSE.html" || \
       ! -f "${APP}/Contents/Resources/share/doc/semaCAD/SEMACAD-NOTICES.txt" || \
