@@ -81,4 +81,7 @@ Shadow Worker 性能。
 
 ## 法律与品牌
 
+本仓库中的 semaCAD 自有代码以 `LGPL-2.0-or-later` 发布，完整条款见
+[`LICENSE`](LICENSE)。FreeCAD 及其他第三方组件继续适用各自的许可证。
+
 semaCAD 不是 FreeCAD 官方产品。发行物必须显示“基于 FreeCAD 1.1.3”，附 FreeCAD/第三方许可、对应源码和 semaCAD 补丁入口，并使用 semaCAD 自有品牌资源。
