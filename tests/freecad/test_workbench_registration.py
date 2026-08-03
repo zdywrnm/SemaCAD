@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-import runpy
 import sys
+
+sys.dont_write_bytecode = True
+
+import runpy
 import traceback
 from pathlib import Path
 

@@ -23,5 +23,5 @@ fi
 
 export SEMACAD_SHADOW_EXECUTABLE="${HELPER}"
 export SEMACAD_SHADOW_MODULE_ROOT="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Mod/SemaCAD/vendor"
-"${REPO_DIR}/scripts/test_freecad.sh" /Applications/FreeCAD.app
+"${REPO_DIR}/scripts/test_freecad.sh" "${APP}"
 print "SHADOW_SANDBOX_RECOMPUTE_OK"

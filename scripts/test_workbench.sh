@@ -4,8 +4,11 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 SEMACAD_APP=${1:-${REPO_DIR}/dist/semaCAD.app}
-FREECAD_RUNTIME=${FREECAD_RUNTIME:-/Applications/FreeCAD.app}
+FREECAD_RUNTIME=${FREECAD_RUNTIME:-${SEMACAD_APP}}
 FREECAD_CMD="${FREECAD_RUNTIME}/Contents/Resources/bin/freecadcmd"
+
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
 
 if [[ ! -d "${SEMACAD_APP}/Contents/Resources/Mod/SemaCAD" ]]; then
   print -u2 "semaCAD development app not found: ${SEMACAD_APP}"

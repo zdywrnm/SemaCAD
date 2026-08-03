@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "semacad.natural-language-benchmark.v1",
+  "provider": "deepseek",
+  "model": "deepseek-v4-flash",
+  "requiredRuns": 3,
+  "cases": [
+    {
+      "id": "new-01",
+      "prompt": "在空文档新建 Body（标签主体），在 XY_Plane 上建立名为 Sketch 的全约束矩形草图，左下角位于原点，宽 40 mm、高 20 mm；再建立名为 Pad 的 10 mm 凸台。使用 SI 定点尺寸、标准 FlatFace 映射、reversed=false、midplane=false。"
+    },
+    {
+      "id": "new-02",
+      "prompt": "在空文档创建名为 Body 的主体；在 XY_Plane 上创建名为 Sketch 的全约束圆草图，圆心固定在原点、半径 15 mm；创建名为 Pad 的 20 mm 圆柱凸台。所有对象使用原生 Part Design 类型。"
+    },
+    {
+      "id": "new-03",
+      "prompt": "创建 Body：先用居中于原点的 60 mm × 40 mm 全约束 BaseSketch 生成 10 mm 的 Pad；然后在新 Pad 的 Face6 上创建全约束 PocketSketch，圆心在原点、半径 6 mm，生成名为 Pocket、深 5 mm、非贯穿的凹槽。名称必须使用 Body、BaseSketch、Pad、PocketSketch、Pocket。"
+    },
+    {
+      "id": "new-04",
+      "prompt": "创建一个法兰：Body 中先用原点圆心、半径 40 mm 的 Sketch 生成 10 mm Pad；在 Pad 的 Face3 上用 BoltSketch 创建圆心 (25 mm, 0)、半径 3 mm 的定位圆，生成直径 6 mm 的 ThroughAll Hole；最后绕 Z_Axis 将 Hole 做 6 次、总角度 2π 的 PolarPattern。所有草图必须完全约束。"
+    },
+    {
+      "id": "new-05",
+      "prompt": "在空文档创建 Body；在 XZ_Plane 上创建名为 RevolveSketch 的全约束矩形，原点 (0, 5 mm)、宽 30 mm、高 6 mm；绕 Horizontal_Axis 旋转 2π，生成名为 Revolution 的原生 Part Design 单实体，reversed=false。"
+    },
+    {
+      "id": "new-06",
+      "prompt": "创建 Body，用居中 60 mm × 40 mm 的 BaseSketch 生成 10 mm Pad；再创建名为 DatumPlane 的 XY_Plane 偏置基准面，偏置 10 mm、mapMode=ObjectXY；在其上创建 TopSketch，矩形原点 (-10 mm,-6 mm)、宽 20 mm、高 12 mm，并生成 5 mm 的 TopPad。全部草图完全约束。"
+    },
+    {
+      "id": "new-07",
+      "prompt": "创建 Body 和居中 60 mm × 40 mm × 10 mm 的基础 Pad；在 Pad Face6 上创建 MirrorPocketSketch，圆心 (15 mm,0)、半径 3 mm，形成 ThroughAll Pocket；再以 YZ_Plane 镜像 Pocket，输出名为 Mirrored 的单实体结果。"
+    },
+    {
+      "id": "new-08",
+      "prompt": "创建 Body 和居中 80 mm × 40 mm × 10 mm 的基础 Pad；在 Pad Face6 上创建 FinSketch，矩形原点 (-30 mm,-15 mm)、宽 10 mm、高 30 mm，生成 8 mm 的 Fin；沿 X_Axis 以 30 mm 间距做 3 次 LinearPattern。全部草图完全约束。"
+    },
+    {
+      "id": "new-09",
+      "prompt": "创建 Body 和居中 60 mm × 40 mm × 10 mm 的基础 Pad，然后对 Pad 的 Edge1 创建名为 Chamfer 的 2 mm 原生 Part Design 倒角，保持单实体。"
+    },
+    {
+      "id": "new-10",
+      "prompt": "创建 Body 和居中 60 mm × 40 mm × 10 mm 的基础 Pad，然后对 Pad 的 Edge1 创建名为 Fillet 的 2 mm 原生 Part Design 圆角，保持单实体。"
+    },
+    {"id": "existing-01", "prompt": "把当前 Body 中 Pad 的 Length 精确改为 18 mm，其他参数不变。"},
+    {"id": "existing-02", "prompt": "把当前 Body 中 Pocket 的 Length 精确改为 7 mm，保留参数化结构。"},
+    {"id": "existing-03", "prompt": "把当前 Body 中 Hole 的 Diameter 精确改为 8 mm。"},
+    {"id": "existing-04", "prompt": "把当前 Body 中 Hole 的 Depth 精确改为 9 mm。"},
+    {"id": "existing-05", "prompt": "把当前 Body 中 Fillet 的 Radius 精确改为 3 mm。"},
+    {"id": "existing-06", "prompt": "把当前 Body 中 Chamfer 的 Size 精确改为 3 mm。"},
+    {"id": "existing-07", "prompt": "把当前 Body 中 LinearPattern 的 Occurrences 改为整数 4。"},
+    {"id": "existing-08", "prompt": "把当前 Body 中 LinearPattern 的 Length 精确改为 60 mm。"},
+    {"id": "existing-09", "prompt": "把当前 Body 中 PolarPattern 的 Occurrences 改为整数 6。"},
+    {"id": "existing-10", "prompt": "把当前 Body 中 Revolution 的 Angle 改为 π 弧度（3.141592653589793 rad）。"},
+    {"id": "existing-11", "prompt": "把当前 Body 中 Pad 的 Reversed 设置为 true。"},
+    {
+      "id": "existing-12",
+      "prompt": "使用已绑定的 Pad Face6：创建名为 PocketSketch 的完全约束圆草图，圆心在原点、半径 6 mm；创建名为 Pocket、深 5 mm、throughAll=false 的凹槽。"
+    },
+    {
+      "id": "existing-13",
+      "prompt": "使用已绑定的 Pad Face6：创建 HoleSketch，圆心 (20 mm,0)、半径 3 mm并完全约束；创建直径 6 mm、深 10 mm、ThroughAll 的 Hole；绕 Z_Axis 做 4 次、总角度 2π 的 PolarPattern。"
+    },
+    {
+      "id": "existing-14",
+      "prompt": "使用已绑定的 Pad Face6：创建 MirrorPocketSketch，圆心 (15 mm,0)、半径 3 mm并完全约束；建立 ThroughAll Pocket，然后以 YZ_Plane 创建名为 Mirrored 的镜像。"
+    },
+    {"id": "existing-15", "prompt": "把当前 Body 中 Pad.Length 的表达式设置为 20 mm，必须使用 set_expression 保留表达式。"},
+    {"id": "existing-16", "prompt": "删除当前 Body 中没有下游依赖的叶子特征 Fillet。"},
+    {
+      "id": "existing-17",
+      "prompt": "在当前 Body 中创建 DatumPlane：以 XY_Plane 为支撑，偏置 10 mm、mapMode=ObjectXY；在其上创建 TopSketch，矩形原点 (-10 mm,-6 mm)、宽 20 mm、高 12 mm并完全约束；创建 5 mm TopPad。"
+    },
+    {"id": "existing-18", "prompt": "编辑当前 BaseSketch 中名为 BaseWidth 的命名约束，把 GeometryId:1 对应的宽度改为 70 mm；草图必须继续完全约束。"},
+    {"id": "existing-19", "prompt": "编辑当前 Sketch 中名为 radius 的命名约束，把 GeometryId:1 的圆半径改为 18 mm；草图必须继续完全约束。"},
+    {"id": "existing-20", "prompt": "将当前 Pad 的 Label 改为“改名后的基础凸台”，并将 Length 精确改为 16 mm；在同一个计划中完成。"}
+  ]
+}

@@ -54,6 +54,9 @@ cp "${REPO_DIR}/patches/manifest.json" \
   "${RESOURCE_DIR}/share/doc/semaCAD/patches.manifest.json"
 mkdir -p "${RESOURCE_DIR}/share/semaCAD/schemas"
 ditto "${REPO_DIR}/schemas" "${RESOURCE_DIR}/share/semaCAD/schemas"
+mkdir -p "${RESOURCE_DIR}/share/semaCAD/branding"
+cp "${REPO_DIR}/packaging/macos/assets/semacad-splash.png" \
+  "${RESOURCE_DIR}/share/semaCAD/branding/semacad-splash.png"
 
 LRELEASE="${SOURCE_APP}/Contents/Resources/lib/qt6/bin/lrelease"
 if [[ -x "${LRELEASE}" ]]; then
@@ -64,7 +67,7 @@ fi
 
 PLIST="${DESTINATION}/Contents/Info.plist"
 "${REPO_DIR}/scripts/build_icon.sh" \
-  "${REPO_DIR}/src/workbench/Mod/SemaCAD/Resources/icons/semacad.svg" \
+  "${REPO_DIR}/packaging/macos/assets/semacad-app-icon.png" \
   "${RESOURCE_DIR}/semacad.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName semaCAD" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.dev" "${PLIST}"

@@ -75,6 +75,25 @@ def rectangle_recipe_arguments() -> dict[str, object]:
     }
 
 
+def base_pad_pocket_recipe_arguments() -> dict[str, object]:
+    quantity = lambda value: {"dimension": "length", "siValue": value}
+    point = lambda x, y: {"x": quantity(x), "y": quantity(y)}
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "taskId": "task-1",
+        "summary": "创建基础凸台和中心凹槽",
+        "targetBody": "Body",
+        "supportPlane": "XY_Plane",
+        "baseCenter": point("0", "0"),
+        "baseWidth": quantity("0.06"),
+        "baseHeight": quantity("0.04"),
+        "padLength": quantity("0.01"),
+        "pocketCenter": point("0", "0"),
+        "pocketRadius": quantity("0.006"),
+        "pocketLength": quantity("0.005"),
+    }
+
+
 class FakeProvider:
     def plan(self, **_: object) -> ProviderReply:
         plan = CandidatePlan(
@@ -276,7 +295,8 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(reply.continuation_messages[-1]["role"], "tool")
         self.assertEqual(reply.continuation_messages[-1]["tool_call_id"], "call-1")
         self.assertEqual(captured["body"]["thinking"], {"type": "enabled"})
-        self.assertEqual(captured["body"]["reasoning_effort"], "high")
+        self.assertEqual(captured["body"]["reasoning_effort"], "medium")
+        self.assertEqual(captured["timeout"], 90.0)
 
     def test_readonly_tool_round_replays_reasoning_content(self) -> None:
         candidate = {
@@ -408,6 +428,54 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(schema_result["status"], "ok")
         self.assertEqual(len(bodies), 2)
 
+    def test_policy_authorized_small_contract_set_is_preloaded_once(self) -> None:
+        candidate = create_body_candidate()
+        response = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "preloaded contract is sufficient",
+                "tool_calls": [{
+                    "id": "plan-preloaded",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_candidate_plan",
+                        "arguments": json.dumps(candidate),
+                    },
+                }],
+            }}]
+        }
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(response)
+
+        preloaded_context = ProviderContext(
+            task_id="task-1",
+            document_instance_id="doc-1",
+            base_revision=0,
+            objects=(),
+            bound_refs=(),
+            capabilities=("L2:create_body",),
+            disclosure_categories=(
+                "capability.operationContracts",
+                "capability.schema",
+            ),
+        )
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="创建 Body",
+            context=preloaded_context,
+            thinking=True,
+        )
+        self.assertEqual(reply.candidate_plan.proposed_operations[0].kind, "create_body")
+        self.assertEqual(len(bodies), 1)
+        user_payload = json.loads(bodies[0]["messages"][1]["content"])
+        self.assertEqual(
+            user_payload["operationContracts"]["create_body"]["kind"],
+            "create_body",
+        )
+
     def test_continuation_preserves_disclosed_contracts_across_revision_request(self) -> None:
         candidate = create_body_candidate()
         response = {
@@ -506,6 +574,122 @@ class AgentRuntimeTests(unittest.TestCase):
             item["function"]["name"] for item in captured["body"]["tools"]
         }
         self.assertIn("recipe_fully_constrained_rectangle_pad", tool_names)
+        system_prompt = captured["body"]["messages"][0]["content"]
+        self.assertIn("MUST call that recipe directly", system_prompt)
+        self.assertIn("never invent a value", system_prompt)
+        self.assertIn("divide millimetres by 1000", system_prompt)
+
+    def test_context_bound_l3_recipe_uses_local_document_identity(self) -> None:
+        raw = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "use maintained pocket recipe",
+                "tool_calls": [{
+                    "id": "recipe-pocket-1",
+                    "type": "function",
+                    "function": {
+                        "name": "recipe_base_pad_pocket",
+                        "arguments": json.dumps(base_pad_pocket_recipe_arguments()),
+                    },
+                }],
+            }}]
+        }
+        captured = {}
+
+        def opener(req, timeout):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeHttpResponse(raw)
+
+        recipe_context = ProviderContext(
+            task_id="task-1",
+            document_instance_id="doc-local-bound",
+            base_revision=4,
+            objects=(),
+            bound_refs=(),
+            capabilities=("L3:recipe_base_pad_pocket",),
+            disclosure_categories=("capability.schema",),
+        )
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="创建基础凸台和中心凹槽",
+            context=recipe_context,
+            thinking=True,
+        )
+        self.assertEqual(len(reply.candidate_plan.proposed_operations), 9)
+        support = reply.candidate_plan.proposed_operations[5].arguments["supportPlane"]
+        self.assertEqual(support["documentInstanceId"], "doc-local-bound")
+        self.assertEqual(support["baseRevision"], 4)
+        self.assertEqual(support["objectName"], "Pad")
+        self.assertEqual(support["mappedElement"], "Face6")
+        tool_names = {
+            item["function"]["name"] for item in captured["body"]["tools"]
+        }
+        self.assertIn("recipe_base_pad_pocket", tool_names)
+
+    def test_invalid_l3_recipe_arguments_are_revised_in_same_tool_conversation(self) -> None:
+        invalid = rectangle_recipe_arguments()
+        invalid.pop("width")
+        responses = [
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "missing one field",
+                    "tool_calls": [{
+                        "id": "recipe-invalid",
+                        "type": "function",
+                        "function": {
+                            "name": "recipe_fully_constrained_rectangle_pad",
+                            "arguments": json.dumps(invalid),
+                        },
+                    }],
+                }}]
+            },
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "corrected locally rejected call",
+                    "tool_calls": [{
+                        "id": "recipe-corrected",
+                        "type": "function",
+                        "function": {
+                            "name": "recipe_fully_constrained_rectangle_pad",
+                            "arguments": json.dumps(rectangle_recipe_arguments()),
+                        },
+                    }],
+                }}]
+            },
+        ]
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        recipe_context = ProviderContext(
+            task_id="task-1",
+            document_instance_id="doc-1",
+            base_revision=0,
+            objects=(),
+            bound_refs=(),
+            capabilities=("L3:recipe_fully_constrained_rectangle_pad",),
+            disclosure_categories=("capability.schema",),
+        )
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="创建矩形凸台",
+            context=recipe_context,
+            thinking=True,
+        )
+        self.assertEqual(len(reply.candidate_plan.proposed_operations), 5)
+        self.assertEqual(len(bodies), 2)
+        revision = json.loads(bodies[1]["messages"][-1]["content"])
+        self.assertEqual(revision["status"], "revision_required")
+        self.assertEqual(revision["code"], ErrorCode.INVALID_SCHEMA.value)
+        self.assertEqual(revision["recipe"], "recipe_fully_constrained_rectangle_pad")
+        self.assertEqual(
+            bodies[1]["messages"][-2]["reasoning_content"],
+            "missing one field",
+        )
 
     def test_plain_text_response_forces_schema_tool_without_parsing_prose(self) -> None:
         candidate = {

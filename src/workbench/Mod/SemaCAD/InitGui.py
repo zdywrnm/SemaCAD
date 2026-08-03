@@ -7,6 +7,10 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 
+# Init.py normally establishes this before GUI discovery.  Keep the GUI entry
+# point safe when FreeCAD loads it independently during tests or recovery.
+sys.dont_write_bytecode = True
+
 # FreeCAD reconstructs sys.path between App and GUI module discovery, so the
 # vendored control plane must be installed independently in both phases.
 VENDOR_DIR = Path(App.getHomePath()) / "Mod" / "SemaCAD" / "vendor"
@@ -57,5 +61,5 @@ class SemaCADWorkbench(Workbench):
         return "Gui::PythonWorkbench"
 
 
-SemaCADWorkbench.Icon = str(VENDOR_DIR.parent / "Resources" / "icons" / "semacad.svg")
+SemaCADWorkbench.Icon = str(VENDOR_DIR.parent / "Resources" / "icons" / "semacad.png")
 Gui.addWorkbench(SemaCADWorkbench())

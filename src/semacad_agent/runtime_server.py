@@ -39,9 +39,17 @@ def serve(socket_path: Path, session_key: str, service: AgentRuntimeService) -> 
                     request_id = str(raw.get("requestId", "unknown"))
                     request = validate_request(raw, session_key)
                     result = service.dispatch(request["method"], request["params"])
-                    send_frame(connection, response_ok(request["requestId"], result))
                 except Exception as error:
-                    send_frame(connection, response_error(request_id, error))
+                    response = response_error(request_id, error)
+                else:
+                    response = response_ok(request["requestId"], result)
+                try:
+                    send_frame(connection, response)
+                except (BrokenPipeError, ConnectionResetError, EOFError, OSError):
+                    # The UI owns the request deadline and may close the socket
+                    # while a provider call is still unwinding. A disconnected
+                    # caller must not terminate the signed long-lived helper.
+                    continue
     finally:
         server.close()
         try:

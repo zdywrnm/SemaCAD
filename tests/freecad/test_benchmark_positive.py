@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import json
 import difflib
 import os
 from pathlib import Path
 import statistics
-import sys
 import tempfile
 import time
 import traceback
@@ -645,9 +648,10 @@ def main() -> None:
     print("SEMACAD_BENCHMARK_POSITIVE_OK")
 
 
-try:
-    main()
-except Exception:
-    traceback.print_exc()
-    print("SEMACAD_BENCHMARK_POSITIVE_FAILED")
-    raise
+if os.environ.get("SEMACAD_IMPORT_BENCHMARK_LIBRARY") != "1":
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        print("SEMACAD_BENCHMARK_POSITIVE_FAILED")
+        raise

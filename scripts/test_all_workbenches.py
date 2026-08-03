@@ -56,6 +56,7 @@ def main() -> int:
     base_environment = os.environ.copy()
     base_environment.pop("QT_QPA_PLATFORM", None)
     base_environment["PYTHONNOUSERSITE"] = "1"
+    base_environment["PYTHONDONTWRITEBYTECODE"] = "1"
 
     with tempfile.TemporaryDirectory(prefix="semacad-workbenches-") as directory:
         root = Path(directory)

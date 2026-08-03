@@ -4,7 +4,8 @@
 
 ## 已有可执行证据
 
-- 纯 Python 协议、安全、存储、Provider、L3 recipe 与 Worker 负例测试 66/66 通过。
+- 纯 Python 协议、安全、存储、Provider、L3 recipe、品牌与 Worker 负例测试
+  81/81 通过。
 - 独立仓库、FreeCAD 1.1.3 tag/commit/arm64 DMG SHA-256 锁定。
 - 严格协议类型、JSON Schema、SI 十进制定点字符串与语义指纹。
 - ProviderContext 最小披露、SemaRef 失败关闭、一个 Manifest 一个 Body。
@@ -14,6 +15,10 @@
   回传、按需 L2 Schema、最多三轮本地诊断修订和 L3 recipe 工具均已接通。
 - 签名 App 使用 Keychain 测试凭据完成真实联网验收：缺尺寸任务返回 5 个澄清问题；
   完整中文矩形凸台任务生成 5 个原生操作，并在无网络 Shadow helper 中得到有效预览指纹。
+- DeepSeek V4 Flash 正式自然语言基准完成 30 个正例各三次：81/90 通过，完成率
+  90%，超过 85% 门槛；77 次零修订通过、4 次一次修订通过，9 次在三轮修订后
+  失败。不可变本地结果摘要 SHA-256 为
+  `5d05fb07cef5b7663df4d470b5ce9b091ef6182e178019a52940d3db8ffa2a2a`。
 - 独立 FreeCAD Shadow 进程完成真实重算、预览指纹、正式等价提交、幂等和 stock FreeCAD reopen。
 - Shadow 与主进程只通过继承文件描述符交换 base/request/preview/response；协议不包含用户路径。
 - 无网络 App Sandbox Shadow helper 已在 macOS 26.6 完成真实 headless 重算，
@@ -29,11 +34,12 @@
   Beta 目录，覆盖完整冻结 L2 特征链、表达式、叶删除、选面新增、原生草图编辑
   和 typed 参数；每项在无网络沙箱 helper 中重放三次，共 90 次结果指纹一致，
   且每项完成正式重放、单实体验证和 stock FreeCAD reopen。当前机器冷进程
-  P50 0.2432 秒、P95 0.2689 秒（2026-08-03 最终开发构建复跑）。
+  P50 0.2612 秒、P95 0.2873 秒（2026-08-03 当前开发构建复跑）。
 - 40 项 Beta 目录中的 10 个负例均已实现，并绑定到可执行测试证据；未确认、
   过期基态、重复 IPC、歧义引用、Worker/Provider/版本失败和第三方依赖均失败关闭。
-- L3 全约束矩形凸台 recipe 已在真实 FreeCAD 中展开、重算、保存和 stock reopen；
-  定位孔阵列 recipe 已通过严格参数、稳定选面引用和 Manifest 编译，输出只含 L2 原生操作。
+- 10 条 L3 路径已在真实 FreeCAD 中展开并覆盖矩形/圆形凸台、凸台切除、法兰
+  孔阵列、矩形旋转、基准面二次凸台、镜像切除、加强筋线性阵列、倒角和圆角；
+  输出只含 L2 原生操作，保存后可由 stock FreeCAD 重开与重算。
 - L0 文档/对象/选择/诊断查询和 L1 草图约束查询只读取 ProviderContext；任意距离、
   半径、角度测量和引用候选解析因尚无最小几何披露而在能力清单中显式禁用。
 - GUI 自动验收已覆盖 PreviewBundle、Coin3D 半透明叠加、用户确认、正式写入、dirty、
@@ -46,10 +52,15 @@
 
 ## 明确未完成或阻塞
 
-- 没有 Developer ID、notarytool profile，因此没有可分发、公证或 Gatekeeper 通过的 DMG。
-- 40 项目录的 deterministic fixture 已全部实现，但尚未通过真实 DeepSeek
-  自然语言 Agent 跑完 30 个正例各三次；当前只有 1 个真实正例和 1 个澄清负例，
-  因此不得宣称达到 85% Beta 指标。
+- Developer ID Application 身份
+  `Developer ID Application: dingyi zhao (MRDBK9Y6TF)` 已安装且可被 Keychain
+  枚举，但临时 Mach-O 签名仍阻塞在私钥签名调用；尚未授权 `/usr/bin/codesign`
+  使用该私钥。另无已确认的 `notarytool` profile，因此仍没有可分发、公证或
+  Gatekeeper 通过的 DMG。
+- 自然语言基准已达到 90%，但 `existing-12`、`existing-13`、`existing-14` 和
+  `existing-17` 共 9 次失败（8 次 `VALIDATION_FAILED`、1 次 `WORKER_CRASHED`）。
+  全链路延迟中位数 8.9065 秒、P95 381.682 秒、最大 495.544 秒，长尾主要出现在
+  三轮 Provider 修订；这不能替代本地 Worker P50/P95 指标，仍需专项收敛。
 - readiness 预热已实现并在当前签名构建通过，但全新下载、Gatekeeper 首开环境仍需复验。
 - OpenAI、Anthropic 仅为不联网的预览 mock；自定义 OpenAI-compatible Endpoint 尚未开放。
 - 尚未在 macOS 14、15 完成安装、升级、回滚；macOS 26 也仍缺正式公证包的

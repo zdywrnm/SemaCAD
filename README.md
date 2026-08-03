@@ -24,12 +24,13 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 ./scripts/test_gui_commit_flow.sh dist/semaCAD.app # preview/confirm/dirty/recovery
 ./scripts/test_all_workbenches.sh dist/semaCAD.app # 20 official workbenches
 ./scripts/test_deepseek_live.sh dist/semaCAD.app    # explicit online BYOK test
-./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app
+./scripts/test_deepseek_benchmark.sh dist/semaCAD.app # 30 natural-language cases x 3
+./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app --require-pristine
 ./scripts/verify_freecad_dmg.sh /path/to/FreeCAD_1.1.3-macOS-arm64-py311.dmg
 ./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app "Apple Development: ..."
 ```
 
-构建只接受资源封印完整的官方 FreeCAD.app；已运行过且生成 `__pycache__` 的安装副本不能作为可重复构建输入。官方 1.1.3 arm64 DMG 的 URL、大小和 SHA-256 固定在 `runtime/freecad.lock.json`。开发构建会复制纯净 FreeCAD.app 到 `dist/semaCAD.app`，再叠加 semaCAD Workbench、Agent Runtime、Shadow Worker 和品牌资源；不会修改 `/Applications/FreeCAD.app`。
+构建只接受资源封印完整的官方 FreeCAD.app；已运行过且生成 `__pycache__` 的安装副本不能作为可重复构建输入。`--require-pristine` 仅执行签名、架构和版本探测，不让 FreeCAD 的嵌入式 Python 加载脚本。官方 1.1.3 arm64 DMG 的 URL、大小和 SHA-256 固定在 `runtime/freecad.lock.json`。开发构建会复制纯净 FreeCAD.app 到 `dist/semaCAD.app`，再叠加 semaCAD Workbench、Agent Runtime、Shadow Worker 和品牌资源；不会修改 `/Applications/FreeCAD.app`。
 
 App Sandbox 在当前 macOS 上要求证书签名，因此开发包使用本机 Apple Development
 证书并启用 Hardened Runtime，但仍不可分发或公证。正式发布必须使用项目自己的
@@ -59,14 +60,17 @@ Developer ID：
 工具链基准，覆盖冻结 L2 特征链、原生草图编辑、保存重开与正式/影子等价；它仍
 不等同于真实模型 API 的自然语言基准，不能单独用于宣称模型完成率达到 85%。
 
-L3 的“全约束矩形加凸台”和“定位孔加阵列”以本地维护的确定性 recipe 工具
-提供。模型只填严格参数，Harness 在进入 Manifest 前将其展开为原生 L2 操作；
-recipe 名称和 semaCAD 私有对象都不会写入 FCStd。
+L3 的全约束凸台、凸台切除、法兰孔阵列、旋转体、基准面二次凸台、镜像切除、
+加强筋线性阵列和倒角/圆角以本地维护的确定性 recipe 工具提供。模型只填严格
+参数，Harness 在进入 Manifest 前将其展开为原生 L2 操作；recipe 名称和
+semaCAD 私有对象都不会写入 FCStd。
 
-`test_deepseek_live.sh` 会产生真实 API 费用，仅在操作者已明确配置测试 Key 时运行。
-它从 macOS Keychain 读取凭据，日志不输出 Key、原始 Provider 请求、推理内容或
-完整尺寸计划。当前单个澄清负例和单个矩形凸台正例通过，不代表 30 个自然语言
-正例已经达到 85% 完成率。
+`test_deepseek_live.sh` 和 `test_deepseek_benchmark.sh` 会产生真实 API 费用，仅在
+操作者已明确配置测试 Key 时运行。它们从 macOS Keychain 读取凭据，日志不输出
+Key、原始 Provider 请求、推理内容或完整尺寸计划。2026-08-03 的 V4 Flash 正式
+基准完成 30 个自然语言正例各三次：81/90 通过，完成率 90%，达到 85% 门槛；
+9 次失败仍需优化，并且包含 Provider 与修订等待的 P95 381.682 秒不等同于本地
+Shadow Worker 性能。
 
 当前逐项完成度与外部门禁见 `docs/v1-requirements-matrix.md`。
 

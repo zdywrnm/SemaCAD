@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shlex
+import sys
 import tempfile
 import unittest
 
@@ -51,7 +53,11 @@ class WorkerRunnerNegativeTests(unittest.TestCase):
                 executable=self._executable(root, "exit 3"),
                 module_root=Path(__file__).resolve().parents[1] / "src",
                 require_release_helper=False,
-                timeout_seconds=1,
+                # Process scheduling can exceed one second while the signed
+                # FreeCAD benchmark suite is active. This fixture exits
+                # immediately; use a generous ceiling so it tests the crash
+                # classification rather than host load.
+                timeout_seconds=5,
             )
             with self.assertRaises(SemaError) as caught:
                 runner.simulate(base, manifest(), root / "output")
@@ -71,3 +77,55 @@ class WorkerRunnerNegativeTests(unittest.TestCase):
             with self.assertRaises(SemaError) as caught:
                 runner.simulate(base, manifest(), root / "output")
             self.assertEqual(caught.exception.code, ErrorCode.WORKER_TIMEOUT)
+
+    def test_worker_error_code_is_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "base.FCStd"
+            base.write_bytes(b"not-opened-by-fake")
+            # A real response must echo the generated request id, so use a
+            # tiny Python worker that parses the FreeCAD stdin bootstrap and
+            # reads the inherited request descriptor.
+            worker_script = root / "response_worker.py"
+            worker_script.write_text(
+                """from __future__ import annotations
+import ast
+import json
+import os
+import re
+import sys
+
+bootstrap = sys.stdin.read()
+match = re.search(r"sys\\.argv=(\\[.*?\\]);runpy\\.run_path", bootstrap)
+if match is None:
+    raise RuntimeError("missing worker arguments")
+arguments = ast.literal_eval(match.group(1))
+values = dict(zip(arguments[1::2], arguments[2::2]))
+raw = json.loads(os.read(int(values["--request-fd"]), 4 * 1024 * 1024))
+response = {
+    "schemaVersion": "semacad.shadow.v1",
+    "requestId": raw["requestId"],
+    "ok": False,
+    "error": {"code": "WORKER_CRASHED", "message": "Shadow Worker failed"},
+}
+os.write(
+    int(values["--response-fd"]),
+    json.dumps(response, separators=(",", ":")).encode("utf-8"),
+)
+raise SystemExit(3)
+""",
+                encoding="utf-8",
+            )
+            executable = self._executable(
+                root,
+                f"exec {shlex.quote(sys.executable)} {shlex.quote(str(worker_script))}",
+            )
+            runner = ShadowWorkerRunner(
+                executable=executable,
+                module_root=Path(__file__).resolve().parents[1] / "src",
+                require_release_helper=False,
+                timeout_seconds=5,
+            )
+            with self.assertRaises(SemaError) as caught:
+                runner.simulate(base, manifest(), root / "output")
+            self.assertEqual(caught.exception.code, ErrorCode.WORKER_CRASHED)

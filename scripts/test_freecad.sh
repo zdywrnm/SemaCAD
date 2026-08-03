@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
-FREECAD_APP=${1:-/Applications/FreeCAD.app}
+FREECAD_APP=${1:-${REPO_DIR}/dist/semaCAD.app}
 FREECAD_CMD="${FREECAD_APP}/Contents/Resources/bin/freecadcmd"
 
 if [[ ! -x "${FREECAD_CMD}" ]]; then
@@ -12,6 +12,8 @@ if [[ ! -x "${FREECAD_CMD}" ]]; then
 fi
 
 export PYTHONPATH="${REPO_DIR}/src"
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
 export SEMACAD_TEST_DIAGNOSTICS=1
 TEST_ROOT=$(mktemp -d -t semacad-freecad-test.XXXXXX)
 trap 'rm -rf "${TEST_ROOT}"' EXIT

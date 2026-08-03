@@ -141,9 +141,14 @@ class ShadowWorkerRunner:
             if os.environ.get("SEMACAD_TEST_DIAGNOSTICS") == "1":
                 diagnostic_text = stderr.decode("utf-8", errors="replace").strip()
                 diagnostic = f": {diagnostic_text[-1200:]}" if diagnostic_text else ""
+            termination = (
+                "terminated by signal"
+                if isinstance(return_code, int) and return_code < 0
+                else "exited without response"
+            )
             raise SemaError(
                 ErrorCode.WORKER_CRASHED,
-                "Shadow Worker did not produce a response" + diagnostic,
+                f"Shadow Worker {termination}" + diagnostic,
                 {"exitCode": return_code},
             )
         try:
@@ -157,8 +162,15 @@ class ShadowWorkerRunner:
             raise SemaError(ErrorCode.VERSION_MISMATCH, "Shadow Worker response does not match request")
         if response.get("ok") is not True:
             error = response.get("error") if isinstance(response.get("error"), dict) else {}
+            try:
+                worker_code = ErrorCode(str(error.get("code")))
+            except ValueError as parse_error:
+                raise SemaError(
+                    ErrorCode.INVALID_SCHEMA,
+                    "Shadow Worker error code is invalid",
+                ) from parse_error
             raise SemaError(
-                ErrorCode.VALIDATION_FAILED,
+                worker_code,
                 str(error.get("message", "Shadow Worker rejected the manifest")),
             )
         if return_code != 0 or set(response) != {"schemaVersion", "requestId", "ok", "preview"}:

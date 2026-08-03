@@ -8,7 +8,7 @@ from .controller import controller
 class _Command:
     menu_text = ""
     tool_tip = ""
-    icon = "icons/semacad.svg"
+    icon = "icons/semacad.png"
 
     def GetResources(self):
         return {

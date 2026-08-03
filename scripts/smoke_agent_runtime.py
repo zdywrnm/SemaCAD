@@ -29,6 +29,7 @@ def main() -> int:
         socket_path = Path(directory) / "agent.sock"
         bootstrap = (
             "import runpy,sys;"
+            "sys.dont_write_bytecode=True;"
             f"sys.path.insert(0,{str(SOURCE_ROOT)!r});"
             "runpy.run_module('semacad_agent.runtime_server',run_name='__main__')"
         )

@@ -1,19 +1,32 @@
 #!/bin/zsh
 set -euo pipefail
 
-SOURCE_SVG=${1:?usage: build_icon.sh source.svg destination.icns}
-DESTINATION=${2:?usage: build_icon.sh source.svg destination.icns}
+SOURCE_IMAGE=${1:?usage: build_icon.sh source-image destination.icns}
+DESTINATION=${2:?usage: build_icon.sh source-image destination.icns}
 TEMP_ROOT=$(mktemp -d -t semacad-icon.XXXXXX)
 ICONSET="${TEMP_ROOT}/semaCAD.iconset"
 mkdir -p "${ICONSET}"
 trap 'rm -rf "${TEMP_ROOT}"' EXIT
 
-qlmanage -t -s 1024 -o "${TEMP_ROOT}" "${SOURCE_SVG}" >/dev/null 2>&1
-BASE_PNG="${TEMP_ROOT}/$(basename "${SOURCE_SVG}").png"
-if [[ ! -f "${BASE_PNG}" ]]; then
-  print -u2 "Failed to render semaCAD SVG"
-  exit 2
-fi
+BASE_PNG="${TEMP_ROOT}/semacad-base.png"
+case "${SOURCE_IMAGE:l}" in
+  *.png|*.jpg|*.jpeg)
+    sips -z 1024 1024 "${SOURCE_IMAGE}" --out "${BASE_PNG}" >/dev/null
+    ;;
+  *.svg)
+    qlmanage -t -s 1024 -o "${TEMP_ROOT}" "${SOURCE_IMAGE}" >/dev/null 2>&1
+    RENDERED="${TEMP_ROOT}/$(basename "${SOURCE_IMAGE}").png"
+    if [[ ! -f "${RENDERED}" ]]; then
+      print -u2 "Failed to render semaCAD SVG"
+      exit 2
+    fi
+    mv "${RENDERED}" "${BASE_PNG}"
+    ;;
+  *)
+    print -u2 "Unsupported semaCAD icon source: ${SOURCE_IMAGE}"
+    exit 2
+    ;;
+esac
 
 sips -z 16 16 "${BASE_PNG}" --out "${ICONSET}/icon_16x16.png" >/dev/null
 sips -z 32 32 "${BASE_PNG}" --out "${ICONSET}/icon_16x16@2x.png" >/dev/null

@@ -42,6 +42,23 @@ if [[ ! -f "${APP}/Contents/Resources/share/doc/FreeCAD/LICENSE.html" || \
   print -u2 "Release gate failed: required FreeCAD/semaCAD notices are missing"
   exit 16
 fi
+if [[ ! -f "${APP}/Contents/Resources/semacad.icns" || \
+      ! -f "${APP}/Contents/Resources/share/semaCAD/branding/semacad-splash.png" ]]; then
+  print -u2 "Release gate failed: semaCAD icon or splash asset is missing"
+  exit 21
+fi
+if ! /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" \
+      "${APP}/Contents/Info.plist" | rg -qx 'semacad\.icns'; then
+  print -u2 "Release gate failed: bundle icon is not semacad.icns"
+  exit 22
+fi
+if ! rg -q '<Application>semaCAD</Application>' \
+      "${APP}/Contents/Resources/bin/branding.xml" || \
+   ! rg -q '<SplashScreen>share/semaCAD/branding/semacad-splash.png</SplashScreen>' \
+      "${APP}/Contents/Resources/bin/branding.xml"; then
+  print -u2 "Release gate failed: semaCAD application or splash branding is missing"
+  exit 23
+fi
 if rg -q 'semacad\.local' "${APP}/Contents/Resources/bin/branding.xml"; then
   print -u2 "Release gate failed: development branding URL is still configured"
   exit 17

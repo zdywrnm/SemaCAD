@@ -16,6 +16,7 @@ OUTPUT="${TEST_ROOT}/deepseek-live.log"
 trap 'rm -rf "${TEST_ROOT}"' EXIT
 
 export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
 export SEMACAD_APP_RESOURCE="${APP}/Contents/Resources"
 "${FREECAD_CMD}" "${REPO_DIR}/tests/freecad/test_deepseek_live.py" >"${OUTPUT}" 2>&1 || true
 cat "${OUTPUT}"

@@ -44,6 +44,7 @@ class AgentRuntimeClient:
             raise RuntimeError(f"bundled Python is missing: {python}")
         bootstrap = (
             "import runpy,sys;"
+            "sys.dont_write_bytecode=True;"
             f"sys.path.insert(0,{str(self.vendor_dir)!r});"
             "runpy.run_module('semacad_agent.runtime_server',run_name='__main__')"
         )
@@ -113,6 +114,13 @@ class AgentRuntimeClient:
             connection.connect(str(self.socket_path))
             send_frame(connection, envelope)
             response = receive_frame(connection)
+        except (TimeoutError, socket.timeout):
+            # The helper is single-request and may still be blocked in a
+            # provider transport after the local control plane deadline. Kill
+            # it so a retry starts in a clean process instead of waiting behind
+            # the abandoned request.
+            self.stop()
+            raise TimeoutError("Agent Runtime request timed out") from None
         finally:
             connection.close()
         if response.get("schemaVersion") != SCHEMA_VERSION or response.get("requestId") != request_id:

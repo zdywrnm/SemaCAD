@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 from pathlib import Path
 import os
-import sys
 import tempfile
 import traceback
 
@@ -249,6 +252,186 @@ def rectangle_recipe_case() -> tuple[Operation, ...]:
             "height": quantity("0.02"),
             "length": quantity("0.01"),
         },
+    )
+    return plan.proposed_operations
+
+
+def circle_recipe_case() -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_fully_constrained_circle_pad",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-circle-pad",
+            "summary": "L3 全约束圆形凸台",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "center": point("0", "0"),
+            "radius": quantity("0.015"),
+            "length": quantity("0.02"),
+        },
+    )
+    return plan.proposed_operations
+
+
+def base_pad_pocket_recipe_case(document_id: str) -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_base_pad_pocket",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-base-pad-pocket",
+            "summary": "L3 基础凸台和中心凹槽",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseWidth": quantity("0.06"),
+            "baseHeight": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "pocketCenter": point("0", "0"),
+            "pocketRadius": quantity("0.006"),
+            "pocketLength": quantity("0.005"),
+        },
+        document_instance_id=document_id,
+        base_revision=0,
+    )
+    return plan.proposed_operations
+
+
+def circular_flange_recipe_case(document_id: str) -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_circular_flange_hole_pattern",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-circular-flange",
+            "summary": "L3 六孔圆法兰",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseRadius": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "holeCenter": point("0.025", "0"),
+            "holeDiameter": quantity("0.006"),
+            "patternAxis": "Z_Axis",
+            "occurrences": 6,
+            "totalAngle": quantity("6.283185307179586", "angle"),
+        },
+        document_instance_id=document_id,
+        base_revision=0,
+    )
+    return plan.proposed_operations
+
+
+def rectangle_revolve_recipe_case() -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_fully_constrained_rectangle_revolve",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-rectangle-revolve",
+            "summary": "L3 全约束矩形旋转",
+            "targetBody": "Body",
+            "supportPlane": "XZ_Plane",
+            "origin": point("0", "0.005"),
+            "width": quantity("0.03"),
+            "height": quantity("0.006"),
+            "angle": quantity("6.283185307179586", "angle"),
+            "axis": "Horizontal_Axis",
+            "reversed": False,
+        },
+    )
+    return plan.proposed_operations
+
+
+def base_pad_datum_pad_recipe_case() -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_base_pad_datum_pad",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-base-pad-datum-pad",
+            "summary": "L3 偏置基准面顶部凸台",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseWidth": quantity("0.06"),
+            "baseHeight": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "datumOffset": quantity("0.01"),
+            "topOrigin": point("-0.01", "-0.006"),
+            "topWidth": quantity("0.02"),
+            "topHeight": quantity("0.012"),
+            "topPadLength": quantity("0.005"),
+        },
+    )
+    return plan.proposed_operations
+
+
+def base_pad_through_pocket_mirror_recipe_case(document_id: str) -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_base_pad_through_pocket_mirror",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-pocket-mirror",
+            "summary": "L3 贯穿孔镜像",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseWidth": quantity("0.06"),
+            "baseHeight": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "pocketCenter": point("0.015", "0"),
+            "pocketRadius": quantity("0.003"),
+            "mirrorPlane": "YZ_Plane",
+        },
+        document_instance_id=document_id,
+        base_revision=0,
+    )
+    return plan.proposed_operations
+
+
+def base_pad_fin_linear_pattern_recipe_case(document_id: str) -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_base_pad_fin_linear_pattern",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "l3-fin-pattern",
+            "summary": "L3 散热鳍片阵列",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseWidth": quantity("0.08"),
+            "baseHeight": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "finOrigin": point("-0.03", "-0.015"),
+            "finWidth": quantity("0.01"),
+            "finHeight": quantity("0.03"),
+            "finLength": quantity("0.008"),
+            "direction": "X_Axis",
+            "occurrences": 3,
+            "spacing": quantity("0.03"),
+        },
+        document_instance_id=document_id,
+        base_revision=0,
+    )
+    return plan.proposed_operations
+
+
+def base_pad_edge_finish_recipe_case(document_id: str, finish_kind: str) -> tuple[Operation, ...]:
+    plan = expand_recipe(
+        "recipe_base_pad_edge_finish",
+        {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": f"l3-edge-{finish_kind}",
+            "summary": f"L3 {finish_kind}",
+            "targetBody": "Body",
+            "supportPlane": "XY_Plane",
+            "baseCenter": point("0", "0"),
+            "baseWidth": quantity("0.06"),
+            "baseHeight": quantity("0.04"),
+            "padLength": quantity("0.01"),
+            "finishKind": finish_kind,
+            "edge": "Edge1",
+            "size": quantity("0.002"),
+        },
+        document_instance_id=document_id,
+        base_revision=0,
     )
     return plan.proposed_operations
 
@@ -515,6 +698,18 @@ def main() -> None:
         root = Path(directory)
         cases = (
             ("l3-rectangle-pad", rectangle_recipe_case()),
+            ("l3-circle-pad", circle_recipe_case()),
+            ("l3-base-pad-pocket", base_pad_pocket_recipe_case("l3-base-pad-pocket")),
+            ("l3-circular-flange", circular_flange_recipe_case("l3-circular-flange")),
+            ("l3-rectangle-revolve", rectangle_revolve_recipe_case()),
+            ("l3-base-pad-datum-pad", base_pad_datum_pad_recipe_case()),
+            (
+                "l3-pocket-mirror",
+                base_pad_through_pocket_mirror_recipe_case("l3-pocket-mirror"),
+            ),
+            ("l3-fin-pattern", base_pad_fin_linear_pattern_recipe_case("l3-fin-pattern")),
+            ("l3-chamfer", base_pad_edge_finish_recipe_case("l3-chamfer", "chamfer")),
+            ("l3-fillet", base_pad_edge_finish_recipe_case("l3-fillet", "fillet")),
             ("pocket", pocket_case("l2-pocket")),
             ("hole-polar", hole_pattern_case("l2-hole-polar")),
             ("revolve", revolve_case()),

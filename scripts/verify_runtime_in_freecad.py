@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sys
+
+sys.dont_write_bytecode = True
+
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

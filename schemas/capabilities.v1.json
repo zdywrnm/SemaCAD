@@ -37,6 +37,14 @@
     ],
     "L3": [
       "recipe_fully_constrained_rectangle_pad",
+      "recipe_fully_constrained_rectangle_revolve",
+      "recipe_fully_constrained_circle_pad",
+      "recipe_base_pad_pocket",
+      "recipe_base_pad_through_pocket_mirror",
+      "recipe_base_pad_datum_pad",
+      "recipe_base_pad_fin_linear_pattern",
+      "recipe_base_pad_edge_finish",
+      "recipe_circular_flange_hole_pattern",
       "recipe_positioned_hole_pattern"
     ],
     "L4_LOCAL_ONLY": [

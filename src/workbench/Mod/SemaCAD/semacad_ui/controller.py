@@ -33,15 +33,28 @@ class RuntimeRequest(QtCore.QThread):
     succeeded = QtCore.Signal(dict)
     failed = QtCore.Signal(str)
 
-    def __init__(self, client: AgentRuntimeClient, method: str, params: dict[str, object]) -> None:
+    def __init__(
+        self,
+        client: AgentRuntimeClient,
+        method: str,
+        params: dict[str, object],
+        timeout_seconds: float,
+    ) -> None:
         super().__init__()
         self.client = client
         self.method = method
         self.params = params
+        self.timeout_seconds = timeout_seconds
 
     def run(self) -> None:
         try:
-            self.succeeded.emit(self.client.request(self.method, self.params))
+            self.succeeded.emit(
+                self.client.request(
+                    self.method,
+                    self.params,
+                    timeout_seconds=self.timeout_seconds,
+                )
+            )
         except Exception as error:
             self.failed.emit(str(error))
 
@@ -240,7 +253,8 @@ class SemaCADController(QtCore.QObject):
         ProviderSettingsDialog(self, Gui.getMainWindow()).exec()
 
     def runtime_request(self, method: str, params: dict[str, object], on_success, on_failure) -> None:
-        worker = RuntimeRequest(self.runtime, method, params)
+        timeout_seconds = 300.0 if method == "provider.plan" else 50.0
+        worker = RuntimeRequest(self.runtime, method, params, timeout_seconds)
         self._requests.add(worker)
         worker.succeeded.connect(on_success)
         worker.failed.connect(on_failure)
@@ -376,6 +390,7 @@ class SemaCADController(QtCore.QObject):
                 },
                 include_expressions=True,
                 include_shape_summary=False,
+                include_operation_contracts=True,
             )
             task_id = str(uuid.uuid4())
             context = build_provider_context(

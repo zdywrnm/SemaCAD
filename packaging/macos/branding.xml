@@ -4,6 +4,12 @@
   <WindowTitle>semaCAD</WindowTitle>
   <CopyrightInfo>semaCAD is based on FreeCAD 1.1.3 and is not an official FreeCAD product.</CopyrightInfo>
   <MaintainerUrl>https://semacad.local</MaintainerUrl>
+  <SplashScreen>share/semaCAD/branding/semacad-splash.png</SplashScreen>
+  <SplashAlignment>Bottom|Right</SplashAlignment>
+  <SplashTextColor>#AFC5C9</SplashTextColor>
+  <SplashInfoColor>#F1F5F5</SplashInfoColor>
+  <SplashInfoPosition>535,270</SplashInfoPosition>
+  <SplashWarningColor>#D9A441</SplashWarningColor>
   <StartWorkbench>SemaCADWorkbench</StartWorkbench>
   <ExeName>semaCAD</ExeName>
   <ExeVendor>semaCAD</ExeVendor>

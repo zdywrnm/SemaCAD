@@ -1,3 +1,7 @@
+import sys
+
+sys.dont_write_bytecode = True
+
 import FreeCAD as App
 
 document = App.newDocument("SemaProbe")

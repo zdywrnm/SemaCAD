@@ -79,6 +79,7 @@ class ProtocolTests(unittest.TestCase):
             DisclosurePolicy(
                 object_names=frozenset({"Pad"}),
                 property_names={"Pad": frozenset({"Length"})},
+                include_operation_contracts=True,
             ),
         )
         raw = context.to_dict()
@@ -86,6 +87,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(by_name["Pad"]["properties"], {"Length": {"dimension": "length", "siValue": "0.01"}})
         self.assertNotIn("properties", by_name["Body"])
         self.assertNotIn("Secret", str(raw))
+        self.assertIn("capability.operationContracts", raw["disclosureCategories"])
 
     def test_manifest_is_one_body_and_semantically_fingerprinted(self) -> None:
         snapshot = make_snapshot()

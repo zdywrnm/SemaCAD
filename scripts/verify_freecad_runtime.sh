@@ -7,6 +7,9 @@ FREECAD_APP=${1:-/Applications/FreeCAD.app}
 MODE=${2:-runtime}
 FREECAD_CMD="${FREECAD_APP}/Contents/Resources/bin/freecadcmd"
 
+export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
+
 if [[ ! -x "${FREECAD_CMD}" ]]; then
   print -u2 "FreeCADCmd not found: ${FREECAD_CMD}"
   exit 2
@@ -26,8 +29,21 @@ if [[ "${ARCH}" != *"arm64"* ]]; then
 fi
 
 VERSION_OUTPUT=$("${FREECAD_CMD}" --version)
-if [[ "${VERSION_OUTPUT}" != "FreeCAD 1.1.3"* ]]; then
-  print -u2 "Expected FreeCAD 1.1.3, got: ${VERSION_OUTPUT}"
+if [[ "${MODE}" == "--require-pristine" ]]; then
+  if [[ "${VERSION_OUTPUT}" != "FreeCAD 1.1.3"* ]]; then
+    print -u2 "Expected pristine FreeCAD 1.1.3, got: ${VERSION_OUTPUT}"
+    exit 4
+  fi
+  # Running a Python file makes FreeCAD's embedded interpreter populate caches
+  # inside its application bundle before the file's first line executes.  A
+  # pristine build source must therefore be limited to non-Python probes.
+  codesign --verify --deep --strict --verbose=2 "${FREECAD_APP}"
+  print "SEMACAD_SOURCE_PRISTINE_OK architecture=arm64 version=FreeCAD-1.1.3"
+  exit 0
+fi
+
+if [[ "${VERSION_OUTPUT}" != "FreeCAD 1.1.3"* && "${VERSION_OUTPUT}" != "semaCAD 0.1.0"* ]]; then
+  print -u2 "Expected FreeCAD 1.1.3 or branded semaCAD 0.1.0, got: ${VERSION_OUTPUT}"
   exit 4
 fi
 

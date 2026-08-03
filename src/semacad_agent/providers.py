@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import socket
 import ssl
+import time
 from typing import Any, Callable, Mapping, Sequence
 from urllib import error, request
 
@@ -21,7 +22,10 @@ from semacad_core.recipes import RECIPE_NAMES, expand_recipe, recipe_tool
 
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-v4-flash"
+DEFAULT_REASONING_EFFORT = "medium"
 MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_PROVIDER_PLANNING_SECONDS = 240.0
+MAX_PRELOADED_OPERATION_CONTRACTS = 8
 
 
 OPERATION_SEMANTIC_RULES: Mapping[str, tuple[str, ...]] = {
@@ -407,7 +411,7 @@ class DeepSeekProvider:
         *,
         endpoint: str = DEEPSEEK_ENDPOINT,
         model: str = DEFAULT_MODEL,
-        timeout_seconds: float = 45.0,
+        timeout_seconds: float = 90.0,
         opener: Callable[..., Any] | None = None,
     ) -> None:
         if endpoint != DEEPSEEK_ENDPOINT:
@@ -436,22 +440,22 @@ class DeepSeekProvider:
                 "operations. Confirmation, file access, save, export, shell, network and "
                 "commit are unavailable to you. You may call read-only context tools, then "
                 "must call exactly one terminal planning tool. Use propose_candidate_plan for "
-                "L2 operations, or one disclosed L3 recipe tool for its maintained combination."
-                " Before proposing an L2 operation, call get_operation_schema for its exact "
-                "versioned contract. If the Harness returns revision_required, revise the plan "
+                "L2 operations, or one disclosed L3 recipe tool for its maintained combination. "
+                "A disclosed L3 recipe is the authoritative implementation of its feature "
+                "sequence: when it fully matches the user's requested sequence, you MUST call "
+                "that recipe directly instead of rebuilding the same sequence with L2 tools. "
+                "If any required recipe input is missing or ambiguous, use "
+                "propose_candidate_plan to ask clarification questions and never invent a value."
+                " Every quantity siValue is an exact decimal in SI base units: lengths are "
+                "metres (divide millimetres by 1000) and angles are radians. Re-read every "
+                "explicit user dimension before making the terminal call."
+                " Before proposing an L2 operation, use its exact versioned contract. Contracts "
+                "present in operationContracts are already inspected; for any disclosed kind "
+                "missing there, call get_operation_schema. When several kinds are missing, request all of their "
+                "schemas as parallel tool calls in one response. If the Harness returns revision_required, revise the plan "
                 "using the supplied contracts; never repeat the rejected payload."
             ),
         }
-        user_message = {
-            "role": "user",
-            "content": json.dumps(
-                {"prompt": prompt, "providerContext": context.to_dict()},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            ),
-        }
-        prior_messages = [dict(item) for item in messages]
-        conversation = [system_message, *prior_messages, user_message]
         disclosed_l2 = sorted(
             {
                 item.split(":", 1)[-1]
@@ -466,15 +470,45 @@ class DeepSeekProvider:
                 if item.split(":", 1)[-1] in RECIPE_NAMES
             }
         )
+        preload_allowed = (
+            "capability.operationContracts" in context.disclosure_categories
+            and len(disclosed_l2) <= MAX_PRELOADED_OPERATION_CONTRACTS
+        )
+        preloaded_contracts = (
+            {kind: operation_contract(kind) for kind in disclosed_l2}
+            if preload_allowed
+            else {}
+        )
+        user_payload: dict[str, Any] = {
+            "prompt": prompt,
+            "providerContext": context.to_dict(),
+        }
+        if preloaded_contracts:
+            user_payload["operationContracts"] = preloaded_contracts
+        user_message = {
+            "role": "user",
+            "content": json.dumps(
+                user_payload,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
+        }
+        prior_messages = [dict(item) for item in messages]
+        conversation = [system_message, *prior_messages, user_message]
         tools = [
             *readonly_tools(),
             candidate_plan_tool(disclosed_l2),
             *(recipe_tool(name) for name in disclosed_recipes),
         ]
         force_candidate_plan = False
-        disclosed_contracts = _disclosed_contracts_from_messages(prior_messages)
+        disclosed_contracts = set(preloaded_contracts)
+        disclosed_contracts.update(_disclosed_contracts_from_messages(prior_messages))
         plan_revisions = 0
-        for _ in range(6):
+        planning_deadline = time.monotonic() + MAX_PROVIDER_PLANNING_SECONDS
+        for _ in range(10):
+            remaining = planning_deadline - time.monotonic()
+            if remaining <= 0:
+                raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek planning deadline timed out")
             payload: dict[str, Any] = {
                 "model": self.model,
                 "messages": conversation,
@@ -491,7 +525,7 @@ class DeepSeekProvider:
             }
             if thinking:
                 payload["thinking"] = {"type": "enabled"}
-                payload["reasoning_effort"] = "high"
+                payload["reasoning_effort"] = DEFAULT_REASONING_EFFORT
             encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             http_request = request.Request(
                 self.endpoint,
@@ -504,7 +538,10 @@ class DeepSeekProvider:
                 },
             )
             try:
-                with self.opener(http_request, timeout=self.timeout_seconds) as response:
+                with self.opener(
+                    http_request,
+                    timeout=min(self.timeout_seconds, max(0.1, remaining)),
+                ) as response:
                     response_bytes = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
                     if len(response_bytes) > MAX_PROVIDER_RESPONSE_BYTES:
                         raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek response exceeds size limit")
@@ -568,34 +605,49 @@ class DeepSeekProvider:
                         candidate = CandidatePlan.from_dict(
                             json.loads(call["function"]["arguments"])
                         )
-                    except (KeyError, TypeError, json.JSONDecodeError) as exc:
-                        raise SemaError(ErrorCode.INVALID_SCHEMA, "invalid CandidatePlan tool arguments") from exc
-                    missing_contracts = sorted(
-                        {item.kind for item in candidate.proposed_operations}
-                        .difference(disclosed_contracts)
-                    )
-                    if missing_contracts:
+                    except (KeyError, TypeError, json.JSONDecodeError, SemaError):
                         plan_revisions += 1
                         if plan_revisions > 3:
                             raise SemaError(
                                 ErrorCode.PROVIDER_ERROR,
                                 "DeepSeek exceeded CandidatePlan revision limit",
                             )
-                        supplied = {
-                            kind: operation_contract(kind) for kind in missing_contracts
-                        }
-                        disclosed_contracts.update(missing_contracts)
                         result = {
                             "status": "revision_required",
-                            "diagnostic": "CandidatePlan used operation contracts not yet inspected",
-                            "operationContracts": supplied,
+                            "code": ErrorCode.INVALID_SCHEMA.value,
+                            "diagnostic": (
+                                "CandidatePlan arguments failed the local versioned schema. "
+                                "Re-read the propose_candidate_plan tool schema and return a "
+                                "corrected terminal call without unknown fields."
+                            ),
                         }
                     else:
-                        plan = candidate
-                        result = {
-                            "status": "received_by_local_harness",
-                            "candidatePlan": plan.to_dict(),
-                        }
+                        missing_contracts = sorted(
+                            {item.kind for item in candidate.proposed_operations}
+                            .difference(disclosed_contracts)
+                        )
+                        if missing_contracts:
+                            plan_revisions += 1
+                            if plan_revisions > 3:
+                                raise SemaError(
+                                    ErrorCode.PROVIDER_ERROR,
+                                    "DeepSeek exceeded CandidatePlan revision limit",
+                                )
+                            supplied = {
+                                kind: operation_contract(kind) for kind in missing_contracts
+                            }
+                            disclosed_contracts.update(missing_contracts)
+                            result = {
+                                "status": "revision_required",
+                                "diagnostic": "CandidatePlan used operation contracts not yet inspected",
+                                "operationContracts": supplied,
+                            }
+                        else:
+                            plan = candidate
+                            result = {
+                                "status": "received_by_local_harness",
+                                "candidatePlan": plan.to_dict(),
+                            }
                 elif tool_name in disclosed_recipes:
                     terminal_call_count += 1
                     if terminal_call_count > 1:
@@ -607,17 +659,33 @@ class DeepSeekProvider:
                         plan = expand_recipe(
                             tool_name,
                             json.loads(call["function"]["arguments"]),
+                            document_instance_id=context.document_instance_id,
+                            base_revision=context.base_revision,
                         )
-                    except (KeyError, TypeError, json.JSONDecodeError) as exc:
-                        raise SemaError(
-                            ErrorCode.INVALID_SCHEMA,
-                            "invalid L3 recipe tool arguments",
-                        ) from exc
-                    result = {
-                        "status": "received_by_local_harness",
-                        "recipe": tool_name,
-                        "candidatePlan": plan.to_dict(),
-                    }
+                    except (KeyError, TypeError, json.JSONDecodeError, SemaError):
+                        plan = None
+                        plan_revisions += 1
+                        if plan_revisions > 3:
+                            raise SemaError(
+                                ErrorCode.PROVIDER_ERROR,
+                                "DeepSeek exceeded L3 recipe revision limit",
+                            )
+                        result = {
+                            "status": "revision_required",
+                            "code": ErrorCode.INVALID_SCHEMA.value,
+                            "recipe": tool_name,
+                            "diagnostic": (
+                                "L3 recipe arguments failed the local versioned schema. "
+                                "Re-read every required field and SI-unit description in this "
+                                "recipe tool, then call the same recipe with corrected arguments."
+                            ),
+                        }
+                    else:
+                        result = {
+                            "status": "received_by_local_harness",
+                            "recipe": tool_name,
+                            "candidatePlan": plan.to_dict(),
+                        }
                 else:
                     result = _readonly_result(call, context)
                     if (

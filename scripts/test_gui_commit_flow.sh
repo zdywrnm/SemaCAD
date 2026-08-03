@@ -17,6 +17,7 @@ trap 'rm -rf "${TEST_ROOT}"' EXIT
 
 unset QT_QPA_PLATFORM
 export PYTHONNOUSERSITE=1
+export PYTHONDONTWRITEBYTECODE=1
 export SEMACAD_APP_RESOURCE="${APP}/Contents/Resources"
 export SEMACAD_GUI_TEST_ROOT="${TEST_ROOT}/state"
 

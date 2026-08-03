@@ -13,6 +13,7 @@ class DisclosurePolicy:
     property_names: Mapping[str, frozenset[str]]
     include_expressions: bool = False
     include_shape_summary: bool = False
+    include_operation_contracts: bool = False
 
 
 def build_provider_context(
@@ -47,6 +48,8 @@ def build_provider_context(
 
     objects: list[dict[str, object]] = []
     categories = {"object.identity"}
+    if policy.include_operation_contracts:
+        categories.add("capability.operationContracts")
     if bound_refs:
         categories.add("selection.references")
     for name in sorted(requested):
