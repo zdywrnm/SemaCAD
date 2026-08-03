@@ -52,6 +52,19 @@ class BrandingTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('"sys.dont_write_bytecode=True;"', runtime_client)
 
+    def test_freecad_upstream_simplified_chinese_is_the_default(self) -> None:
+        template = ET.parse(ROOT / "packaging/macos/semacad-user.cfg")
+        language = template.find(".//FCText[@Name='Language']")
+        self.assertIsNotNone(language)
+        self.assertEqual(language.text, "Chinese (Simplified)")
+
+        init_gui = (
+            ROOT / "src/workbench/Mod/SemaCAD/InitGui.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn('FREECAD_SIMPLIFIED_CHINESE = "Chinese (Simplified)"', init_gui)
+        self.assertIn('LEGACY_SEMACAD_LANGUAGE_DEFAULTS = {"", "Simplified Chinese"}', init_gui)
+        self.assertIn("Gui.updateLocale()", init_gui)
+
     def test_pristine_source_verification_never_loads_a_python_file(self) -> None:
         verifier = (ROOT / "scripts/verify_freecad_runtime.sh").read_text(
             encoding="utf-8"

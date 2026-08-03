@@ -25,6 +25,9 @@
   门禁输出 `SHADOW_SANDBOX_RECOMPUTE_OK`；helper 使用主 App 锁定 Runtime 的
   APFS clone view，以独立 inode 满足沙箱加载，并以写时共享控制磁盘占用。
 - 中文 SemaWorkbench、首页、Agent Dock、同文档“高级 CAD”、手动更新页入口。
+- FreeCAD 官方简体中文现使用上游实际识别的 `Chinese (Simplified)` 默认值；
+  对 0.1.0 曾写入的无效 `Simplified Chinese` 值进行一次性迁移并立即刷新上游翻译，
+  不覆盖用户以后主动选择的其他语言。
 - 最终单一 App 已真实启动并进入默认中文 SemaWorkbench；首页、官方模型树、
   Coin3D 视口和 Agent Dock 已在本机完成视觉检查。
 - 从纯净 DMG 生成未压缩逻辑体积 5.0 GB 的单一 `semaCAD.app`；1,832 个主
@@ -72,6 +75,9 @@
   全链路延迟中位数 8.9065 秒、P95 381.682 秒、最大 495.544 秒，长尾主要出现在
   三轮 Provider 修订；这不能替代本地 Worker P50/P95 指标，仍需专项收敛。
 - readiness 预热已实现并在当前签名构建通过，但全新下载、Gatekeeper 首开环境仍需复验。
+- Sparkle 2 可选自动更新路线已由 ADR-0003 接受，但尚未集成；当前 0.1.0 的
+  “检查新版本”仍只在用户点击后打开配置的 HTTPS 下载页，不后台检查或安装。
+  正式 appcast、EdDSA 更新密钥、更新 helper 签名和升级/回滚测试仍是实现门禁。
 - OpenAI、Anthropic 仅为不联网的预览 mock；自定义 OpenAI-compatible Endpoint 尚未开放。
 - 尚未在 macOS 14、15 完成安装、升级、回滚；macOS 26 也仍缺正式公证包的
   Gatekeeper、升级和人工回滚验收。

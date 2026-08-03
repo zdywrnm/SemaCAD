@@ -17,6 +17,24 @@ VENDOR_DIR = Path(App.getHomePath()) / "Mod" / "SemaCAD" / "vendor"
 if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
     sys.path.insert(0, str(VENDOR_DIR))
 
+
+FREECAD_SIMPLIFIED_CHINESE = "Chinese (Simplified)"
+LEGACY_SEMACAD_LANGUAGE_DEFAULTS = {"", "Simplified Chinese"}
+
+
+def ensure_freecad_simplified_chinese_default() -> None:
+    """Migrate only semaCAD's missing or invalid legacy language default."""
+
+    preferences = App.ParamGet("User parameter:BaseApp/Preferences/General")
+    current = preferences.GetString("Language", "")
+    if current not in LEGACY_SEMACAD_LANGUAGE_DEFAULTS:
+        return
+    preferences.SetString("Language", FREECAD_SIMPLIFIED_CHINESE)
+    # Existing 0.1.0 users already have the invalid legacy value persisted.
+    # Refresh FreeCAD's upstream translators immediately so they do not need a
+    # second restart after the one-time migration.
+    Gui.updateLocale()
+
 class SemaCADWorkbench(Workbench):
     MenuText = "semaCAD"
     ToolTip = "中文智能参数化建模工作区"
@@ -24,6 +42,7 @@ class SemaCADWorkbench(Workbench):
     def Initialize(self):
         from semacad_ui.commands import register_commands
 
+        ensure_freecad_simplified_chinese_default()
         register_commands()
         self.appendToolbar(
             "semaCAD",

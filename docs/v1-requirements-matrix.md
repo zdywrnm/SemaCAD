@@ -5,7 +5,7 @@
 | 需求域 | 状态 | 当前证据 | 剩余门禁 |
 |---|---|---|---|
 | 独立 `semacad-desktop`、单一 `semaCAD.app`、内置 FreeCAD 1.1.3 | 已验证（开发构建） | tag/commit/arm64 DMG 锁定；5.0 GB App；原版 FCStd 重开；默认 SemaWorkbench 已真实启动 | Developer ID 发行构建 |
-| 中文默认工作区与同窗口高级 CAD | 已验证（macOS 26 开发构建） | 首页、模型树、Coin3D 视口、Agent Dock；20 个官方工作台逐个在签名 App 进程中激活 | macOS 14/15；正式包人工遍历 |
+| 中文默认工作区与同窗口高级 CAD | 已验证（macOS 26 开发构建） | 默认值修正为 FreeCAD 上游识别的 `Chinese (Simplified)`，并迁移 0.1.0 错误默认；首页、模型树、Coin3D 视口、Agent Dock；20 个官方工作台逐个在签名 App 进程中激活 | 更新包人工语言迁移；macOS 14/15；正式包人工遍历 |
 | 手工 CAD 离线可用、无需登录/Provider | 已实现，待完整人工验收 | 主 CAD Runtime 不依赖 Agent 登录；无自动更新器 | 干净离线安装后的完整手工流程 |
 | Document Gateway 唯一正式写入口 | 已验证 | Shadow/Provider 不持有正式 Document；GUI 自动验收覆盖预览、确认、dirty、不自动保存、指纹不等回滚和崩溃恢复 | 正式公证包人工验收 |
 | Agent Runtime UDS/长度分帧/会话密钥/版本握手 | 已验证 | 81 项纯 Python 门禁；签名 App 内真实 Flash 基准；Keychain 凭据不回传；超时会终止卡住的单请求 helper 并干净重启 | 9 个自然语言失败运行的诊断收敛 |
@@ -20,7 +20,7 @@
 | OpenAI/Anthropic preview adapter | 仅 mock | 无网络契约测试 | 仍按计划不列为正式 Provider |
 | Companion Store、checkpoint、迁移和隐私 | 已验证（开发范围） | 20 次保留、固定版本、10 GB 提示、迁移前备份、高版本拒绝、只读 checkpoint、可写恢复副本、会话关闭/清除 | 大体量长期运行与正式包隐私审计 |
 | 文件/网络/Addon/外链边界 | 部分验证 | Shadow 无网络；Provider 最小上下文；第三方对象和跨文档写入失败关闭 | opaque 文件 handle 的完整 UI 端到端审计；全部插件/宏隔离验收 |
-| 更新、品牌和许可 | 开发基线已实现 | 手动 HTTPS 下载页、自有图标、“基于 FreeCAD 1.1.3”、许可/补丁入口 | 正式下载页和当前版+前两版回滚资产 |
+| 更新、品牌和许可 | 手动基线已实现；自动更新路线已接受 | 当前版仅手动 HTTPS 下载页；ADR-0003 规定 Sparkle 2、用户许可、Developer ID/公证 + EdDSA 双重验证；自有图标、“基于 FreeCAD 1.1.3”、许可/补丁入口 | 集成 Sparkle、正式 appcast/EdDSA 公钥、脏文档退出保护、更新/迁移/回滚验收、当前版+前两版资产 |
 | Developer ID、Hardened Runtime、公证、DMG | 本机发行门已验证 | 1,832 个唯一 Mach-O 与 DMG 容器均完成 Developer ID + secure timestamp；最终 Submission `bac47c7c…` Accepted、issues=null；staple、DMG 与挂载 App Gatekeeper 均为 Notarized Developer ID；最终 SHA-256 `205aaa34…d13d9c7` | macOS 14/15 干净下载；macOS 26 真实 quarantine 拖拽安装；正式下载页 |
 | macOS 14/15/26、安装升级回滚、真实 Beta 用户 | 部分验证 | macOS 26.6 开发构建功能门禁和 20 工作台通过 | macOS 14/15；正式包安装升级回滚；至少一名机械 CAD Beta 用户 |
 
