@@ -82,6 +82,15 @@ class AgentRuntimeTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, ErrorCode.VALIDATION_FAILED)
 
+    def test_provider_network_failure_is_fail_closed(self) -> None:
+        def unavailable(*_: object, **__: object):
+            raise TimeoutError("provider unavailable")
+
+        provider = DeepSeekProvider(opener=unavailable)
+        with self.assertRaises(SemaError) as caught:
+            provider.plan(api_key="secret", prompt="test", context=context())
+        self.assertEqual(caught.exception.code, ErrorCode.PROVIDER_ERROR)
+
     def test_hello_version_mismatch_is_rejected(self) -> None:
         service = AgentRuntimeService(MemoryCredentialStore(), {"deepseek": FakeProvider()})
         with self.assertRaises(SemaError) as caught:

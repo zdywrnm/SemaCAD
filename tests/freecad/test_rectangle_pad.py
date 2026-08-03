@@ -133,13 +133,14 @@ def main() -> None:
     assert base_path.is_file()
 
     release_worker = os.environ.get("SEMACAD_SHADOW_EXECUTABLE")
+    release_module_root = os.environ.get("SEMACAD_SHADOW_MODULE_ROOT")
     worker = ShadowWorkerRunner(
         executable=(
             Path(release_worker)
             if release_worker
             else Path(App.getHomePath()) / "bin" / "freecadcmd"
         ),
-        module_root=REPO_ROOT / "src",
+        module_root=(Path(release_module_root) if release_module_root else REPO_ROOT / "src"),
         require_release_helper=bool(release_worker),
         timeout_seconds=30,
     )

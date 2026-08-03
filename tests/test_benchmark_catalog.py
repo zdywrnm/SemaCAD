@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 import unittest
@@ -22,3 +23,15 @@ class BenchmarkCatalogTests(unittest.TestCase):
         catalog = json.loads((root / "benchmarks/catalog.v1.json").read_text(encoding="utf-8"))
         self.assertTrue(any(item["fixtureStatus"] == "planned" for item in catalog["cases"]))
         self.assertFalse(any(item.get("result") == "passed" for item in catalog["cases"]))
+
+    def test_all_negative_cases_have_real_test_evidence(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        catalog = json.loads((root / "benchmarks/catalog.v1.json").read_text(encoding="utf-8"))
+        negative_cases = [item for item in catalog["cases"] if item["group"] == "negative"]
+        self.assertEqual(len(negative_cases), 10)
+        for case in negative_cases:
+            self.assertEqual(case["fixtureStatus"], "implemented", case["id"])
+            module_name, class_name, method_name = case["evidence"].split(".")
+            module = importlib.import_module(module_name)
+            test_class = getattr(module, class_name)
+            self.assertTrue(callable(getattr(test_class, method_name)), case["id"])

@@ -445,9 +445,18 @@ class SemaCADController(QtCore.QObject):
             preview_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             base_path = preview_directory / "base.FCStd"
             document.saveCopy(str(base_path))
+            helper_bundle = (
+                Path(App.getHomePath()).parent
+                / "Helpers"
+                / "SemaCADShadowWorker.app"
+            )
             worker = ShadowWorkerRunner(
-                executable=Path(App.getHomePath()) / "bin" / "semacad-shadow-worker",
-                module_root=self.module_dir / "vendor",
+                executable=(
+                    helper_bundle / "Contents" / "MacOS" / "semacad-shadow-worker"
+                ),
+                module_root=(
+                    helper_bundle / "Contents" / "Mod" / "SemaCAD" / "vendor"
+                ),
                 require_release_helper=True,
                 timeout_seconds=15,
             )

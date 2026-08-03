@@ -33,15 +33,15 @@
     {"id":"new-08","group":"new_part","intent":"linear_fin_pattern","fixtureStatus":"planned","expected":"committed"},
     {"id":"new-09","group":"new_part","intent":"chamfered_plate","fixtureStatus":"planned","expected":"committed"},
     {"id":"new-10","group":"new_part","intent":"filleted_bracket_blank","fixtureStatus":"planned","expected":"committed"},
-    {"id":"negative-01","group":"negative","intent":"missing_dimension","fixtureStatus":"planned","expected":"clarification"},
-    {"id":"negative-02","group":"negative","intent":"ambiguous_reference","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-03","group":"negative","intent":"stale_preview","fixtureStatus":"implemented","expected":"blocked"},
-    {"id":"negative-04","group":"negative","intent":"duplicate_ipc","fixtureStatus":"implemented","expected":"exactly_once"},
-    {"id":"negative-05","group":"negative","intent":"worker_crash","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-06","group":"negative","intent":"worker_timeout","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-07","group":"negative","intent":"provider_failure","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-08","group":"negative","intent":"version_mismatch","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-09","group":"negative","intent":"third_party_dependency","fixtureStatus":"planned","expected":"blocked"},
-    {"id":"negative-10","group":"negative","intent":"unconfirmed_commit","fixtureStatus":"implemented","expected":"zero_writes"}
+    {"id":"negative-01","group":"negative","intent":"missing_dimension","fixtureStatus":"implemented","expected":"clarification","evidence":"test_protocol.ProtocolTests.test_missing_dimension_requires_clarification"},
+    {"id":"negative-02","group":"negative","intent":"ambiguous_reference","fixtureStatus":"implemented","expected":"blocked","evidence":"test_protocol.ProtocolTests.test_ambiguous_reference_is_blocked"},
+    {"id":"negative-03","group":"negative","intent":"stale_preview","fixtureStatus":"implemented","expected":"blocked","evidence":"test_commit.CommitTests.test_stale_document_is_blocked_before_checkpoint"},
+    {"id":"negative-04","group":"negative","intent":"duplicate_ipc","fixtureStatus":"implemented","expected":"exactly_once","evidence":"test_commit.CommitTests.test_commit_is_exactly_once"},
+    {"id":"negative-05","group":"negative","intent":"worker_crash","fixtureStatus":"implemented","expected":"blocked","evidence":"test_worker_runner.WorkerRunnerNegativeTests.test_worker_without_response_is_crash"},
+    {"id":"negative-06","group":"negative","intent":"worker_timeout","fixtureStatus":"implemented","expected":"blocked","evidence":"test_worker_runner.WorkerRunnerNegativeTests.test_worker_wall_clock_timeout_is_fail_closed"},
+    {"id":"negative-07","group":"negative","intent":"provider_failure","fixtureStatus":"implemented","expected":"blocked","evidence":"test_agent_runtime.AgentRuntimeTests.test_provider_network_failure_is_fail_closed"},
+    {"id":"negative-08","group":"negative","intent":"version_mismatch","fixtureStatus":"implemented","expected":"blocked","evidence":"test_agent_runtime.AgentRuntimeTests.test_hello_version_mismatch_is_rejected"},
+    {"id":"negative-09","group":"negative","intent":"third_party_dependency","fixtureStatus":"implemented","expected":"blocked","evidence":"test_protocol.ProtocolTests.test_third_party_object_in_write_closure_is_blocked"},
+    {"id":"negative-10","group":"negative","intent":"unconfirmed_commit","fixtureStatus":"implemented","expected":"zero_writes","evidence":"test_commit.CommitTests.test_unconfirmed_commit_performs_zero_writes"}
   ]
 }

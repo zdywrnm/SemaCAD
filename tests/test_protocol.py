@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.errors import ErrorCode, SemaError
@@ -12,6 +13,7 @@ from semacad_core.protocol import (
     SemaSnapshot,
     SnapshotObject,
 )
+from semacad_core.refs import resolve_object_ref
 
 
 def make_snapshot() -> SemaSnapshot:
@@ -105,7 +107,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(len(manifest.manifest_hash), 64)
         self.assertEqual(manifest.write_set, ("Body", "Pad"))
 
-    def test_manifest_with_questions_does_not_compile(self) -> None:
+    def test_missing_dimension_requires_clarification(self) -> None:
         with self.assertRaises(SemaError) as caught:
             compile_manifest(
                 make_snapshot(),
@@ -117,6 +119,49 @@ class ProtocolTests(unittest.TestCase):
                 ),
             )
         self.assertEqual(caught.exception.code, ErrorCode.NEEDS_CLARIFICATION)
+
+    def test_ambiguous_reference_is_blocked(self) -> None:
+        snapshot = make_snapshot()
+        duplicate = replace(snapshot.objects[1], name="Pad002", label="凸台")
+        ambiguous = replace(snapshot, objects=(*snapshot.objects, duplicate))
+        reference = SemaRef(
+            kind="selector",
+            document_instance_id="doc-1",
+            base_revision=3,
+            selector={"label": "凸台"},
+        )
+        with self.assertRaises(SemaError) as caught:
+            resolve_object_ref(ambiguous, reference)
+        self.assertEqual(caught.exception.code, ErrorCode.AMBIGUOUS_REF)
+
+    def test_third_party_object_in_write_closure_is_blocked(self) -> None:
+        snapshot = make_snapshot()
+        addon = SnapshotObject(
+            name="AddonFeature",
+            label="Third-party feature",
+            type_id="Addon::PrivateFeature",
+            body_name="Body",
+            dependencies=("Pad",),
+            properties={},
+            expressions={},
+            supported_for_write=False,
+        )
+        operation = Operation(
+            kind="set_parameter",
+            target_body="Body",
+            arguments={
+                "object": "Pad",
+                "property": "Length",
+                "value": {"dimension": "length", "siValue": "0.02"},
+            },
+            write_names=("Pad",),
+        )
+        with self.assertRaises(SemaError) as caught:
+            compile_manifest(
+                replace(snapshot, objects=(*snapshot.objects, addon)),
+                CandidatePlan(task_id="task-1", summary="resize", proposed_operations=(operation,)),
+            )
+        self.assertEqual(caught.exception.code, ErrorCode.UNSUPPORTED_OBJECT)
 
     def test_undisclosed_object_name_cannot_be_guessed_by_model(self) -> None:
         operation = Operation(

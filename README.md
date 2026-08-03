@@ -19,18 +19,22 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 ./scripts/test.sh
 ./scripts/test_agent_runtime.sh
 ./scripts/test_freecad.sh
+./scripts/test_benchmarks.sh              # 30-case deterministic smoke set, 3 runs each
 ./scripts/test_shadow_sandbox.sh dist/semaCAD.app  # P0 release gate
 ./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app
 ./scripts/verify_freecad_dmg.sh /path/to/FreeCAD_1.1.3-macOS-arm64-py311.dmg
-./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app
+./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app "Apple Development: ..."
 ```
 
 构建只接受资源封印完整的官方 FreeCAD.app；已运行过且生成 `__pycache__` 的安装副本不能作为可重复构建输入。官方 1.1.3 arm64 DMG 的 URL、大小和 SHA-256 固定在 `runtime/freecad.lock.json`。开发构建会复制纯净 FreeCAD.app 到 `dist/semaCAD.app`，再叠加 semaCAD Workbench、Agent Runtime、Shadow Worker 和品牌资源；不会修改 `/Applications/FreeCAD.app`。
 
-开发包使用 ad-hoc 签名，不可分发。正式发布必须使用项目自己的 Developer ID：
+App Sandbox 在当前 macOS 上要求证书签名，因此开发包使用本机 Apple Development
+证书并启用 Hardened Runtime，但仍不可分发或公证。正式发布必须使用项目自己的
+Developer ID：
 
 ```bash
 ./scripts/sign_release.sh dist/semaCAD.app "Developer ID Application: ..."
+./scripts/create_dmg.sh dist/semaCAD.app artifacts/semaCAD.dmg
 ./scripts/notarize_dmg.sh artifacts/semaCAD.dmg semacad-notary-profile
 ```
 
@@ -45,7 +49,12 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 - `schemas`：公开 JSON Schema
 - `packaging/macos`：品牌、entitlements 与打包基线
 - `tests`：纯 Python 单元测试和 FreeCAD headless 集成测试
-- `benchmarks`：40 项 Beta 验收目录；未实现 fixture 明确标记为 `planned`
+- `benchmarks`：40 项 Beta 验收目录；10 个负例已绑定可执行证据，未实现的多样化
+  正例 fixture 明确标记为 `planned`
+
+`test_benchmarks.sh` 运行的是 10 个新零件和 20 个既有 FCStd 参数修改的确定性
+工具链冒烟集，不等同于目录中覆盖完整 L2 能力和自然语言歧义处理的 Beta 基准，
+也不能单独用于宣称模型完成率达到 85%。
 
 ## 法律与品牌
 

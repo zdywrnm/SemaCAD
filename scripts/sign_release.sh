@@ -18,4 +18,4 @@ fi
   --helper-entitlements "${REPO_DIR}/packaging/macos/release-shadow-worker.entitlements" \
   --release
 
-"${REPO_DIR}/scripts/verify_release_bundle.sh" "${APP}"
+"${REPO_DIR}/scripts/verify_release_bundle.sh" "${APP}" --pre-notarization

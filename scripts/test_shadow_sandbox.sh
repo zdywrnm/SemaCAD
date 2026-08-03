@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 APP=${1:-${REPO_DIR}/dist/semaCAD.app}
-HELPER="${APP}/Contents/Resources/bin/semacad-shadow-worker"
+HELPER="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/MacOS/semacad-shadow-worker"
 
 if [[ ! -x "${HELPER}" ]]; then
   print -u2 "Shadow Worker helper is missing: ${HELPER}"
@@ -22,5 +22,6 @@ if [[ "${ENTITLEMENTS}" == *"com.apple.security.network.client"* || \
 fi
 
 export SEMACAD_SHADOW_EXECUTABLE="${HELPER}"
+export SEMACAD_SHADOW_MODULE_ROOT="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Mod/SemaCAD/vendor"
 "${REPO_DIR}/scripts/test_freecad.sh" /Applications/FreeCAD.app
 print "SHADOW_SANDBOX_RECOMPUTE_OK"

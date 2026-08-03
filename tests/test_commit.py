@@ -157,6 +157,20 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(adapter.commit_count, 0)
         store.close()
 
+    def test_unconfirmed_commit_performs_zero_writes(self) -> None:
+        manifest, preview = fixture()
+        store = CompanionStore(self.root / "store")
+        approval = ApprovalService(secret=b"d" * 32)
+        adapter = FakeAdapter(self.root, manifest.document_instance_id, manifest.base_fingerprint, "c" * 64)
+        coordinator = SafeCommitCoordinator(store, approval, adapter)
+        with self.assertRaises(SemaError) as caught:
+            coordinator.commit(manifest, preview, "not-a-local-approval-token")
+        self.assertEqual(caught.exception.code, ErrorCode.PERMISSION_DENIED)
+        self.assertEqual(adapter.apply_count, 0)
+        self.assertEqual(adapter.commit_count, 0)
+        self.assertEqual(list(self.root.glob("*.FCStd")), [])
+        store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

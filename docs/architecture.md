@@ -22,6 +22,10 @@
 - Agent 和 Shadow Worker 永远不接收正式 Document 句柄。
 - Shadow 请求 JSON 不含用户路径；主进程预先打开 base/request/preview/response
   文件描述符并继承给 helper，沙箱只在自身临时目录内看见 FCStd 副本。
+- Shadow helper 是独立签名的嵌套 App Sandbox bundle。它使用主 App 内锁定
+  Runtime 的 APFS clone view：每个代码文件有独立 inode 和相同的已签名字节，
+  存储块写时共享；不使用指向签名边界外的符号链接，也不是另一份用户可启动的
+  FreeCAD App。
 
 ## 信任边界
 

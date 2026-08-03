@@ -1,9 +1,27 @@
 #!/bin/zsh
 set -euo pipefail
 
-APP=${1:?usage: verify_release_bundle.sh /path/to/semaCAD.app}
+APP=${1:?usage: verify_release_bundle.sh /path/to/semaCAD.app [--pre-notarization]}
+MODE=${2:-final}
+if [[ "${MODE}" != "final" && "${MODE}" != "--pre-notarization" ]]; then
+  print -u2 "usage: verify_release_bundle.sh /path/to/semaCAD.app [--pre-notarization]"
+  exit 2
+fi
 
 codesign --verify --deep --strict --verbose=4 "${APP}"
+SIGN_DETAILS=$(codesign -dv --verbose=4 "${APP}" 2>&1)
+if [[ "${SIGN_DETAILS}" != *"Authority=Developer ID Application:"* ]]; then
+  print -u2 "Release gate failed: app is not signed with Developer ID Application"
+  exit 18
+fi
+if [[ "${SIGN_DETAILS}" != *"Runtime Version="* ]]; then
+  print -u2 "Release gate failed: Hardened Runtime is not enabled"
+  exit 19
+fi
+if [[ "${SIGN_DETAILS}" != *"Timestamp="* || "${SIGN_DETAILS}" == *"Timestamp=none"* ]]; then
+  print -u2 "Release gate failed: secure timestamp is missing"
+  exit 20
+fi
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then
   print -u2 "Release gate failed: get-task-allow is present"
@@ -13,7 +31,7 @@ if [[ "${ENTITLEMENTS}" == *"com.apple.security.cs.disable-library-validation"* 
   print -u2 "Release gate failed: main app disables library validation"
   exit 12
 fi
-HELPER="${APP}/Contents/Resources/bin/semacad-shadow-worker"
+HELPER="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/MacOS/semacad-shadow-worker"
 if [[ ! -x "${HELPER}" ]]; then
   print -u2 "Release gate failed: Shadow Worker helper is missing"
   exit 13
@@ -42,5 +60,9 @@ if ! file "${APP}/Contents/MacOS/FreeCAD" | rg -q 'arm64'; then
   print -u2 "Release gate failed: main executable is not arm64"
   exit 11
 fi
-spctl --assess --type execute --verbose=4 "${APP}"
-print "RELEASE_BUNDLE_GATE_OK"
+if [[ "${MODE}" == "--pre-notarization" ]]; then
+  print "RELEASE_SIGNATURE_GATE_OK"
+else
+  spctl --assess --type execute --verbose=4 "${APP}"
+  print "RELEASE_BUNDLE_GATE_OK"
+fi

@@ -21,7 +21,7 @@ class ShadowWorkerRunner:
         timeout_seconds: float = 15.0,
     ) -> None:
         self.executable = executable.resolve()
-        self.module_root = module_root.resolve()
+        self.module_root = Path(os.path.abspath(module_root))
         self.timeout_seconds = timeout_seconds
         if require_release_helper and self.executable.name != "semacad-shadow-worker":
             raise SemaError(
@@ -29,8 +29,17 @@ class ShadowWorkerRunner:
                 "release shadow execution requires semacad-shadow-worker",
             )
         if require_release_helper:
+            helper_bundle = self.executable.parents[2]
+            expected_module_root = (
+                helper_bundle / "Contents" / "Mod" / "SemaCAD" / "vendor"
+            )
+            if self.module_root != expected_module_root:
+                raise SemaError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "release Shadow Worker requires its signed bundle module root",
+                )
             verification = subprocess.run(
-                ["/usr/bin/codesign", "--verify", "--strict", str(self.executable)],
+                ["/usr/bin/codesign", "--verify", "--strict", str(helper_bundle)],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 check=False,

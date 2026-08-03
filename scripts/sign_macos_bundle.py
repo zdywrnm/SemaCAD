@@ -4,10 +4,9 @@
 from __future__ import annotations
 
 import argparse
-import os
 from pathlib import Path
+import shutil
 import subprocess
-import sys
 
 
 MACHO_MAGICS = {
@@ -20,6 +19,7 @@ MACHO_MAGICS = {
     b"\xca\xfe\xba\xbf",  # FAT_MAGIC_64
     b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
 }
+HELPER_RUNTIME_DIRECTORIES = ("lib", "Mod", "Ext", "share")
 
 
 def is_macho(path: Path) -> bool:
@@ -68,6 +68,67 @@ def nested_bundles(app: Path) -> list[Path]:
     return sorted(bundles, key=lambda path: len(path.parts), reverse=True)
 
 
+def unique_machos(app: Path) -> list[Path]:
+    """Return one path per inode, deepest first.
+
+    Upstream application bundles may contain internal hard links. Signing an
+    inode twice is unnecessary and can produce avoidable signature churn; each
+    enclosing bundle is still signed separately below.
+    """
+    candidates = sorted(
+        (path for path in app.rglob("*") if is_macho(path)),
+        key=lambda path: len(path.parts),
+        reverse=True,
+    )
+    result: list[Path] = []
+    seen: set[tuple[int, int]] = set()
+    for path in candidates:
+        stat = path.stat()
+        identity = (stat.st_dev, stat.st_ino)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        result.append(path)
+    return result
+
+
+def rebuild_helper_runtime_view(app: Path, helper_bundle: Path) -> None:
+    """Create an APFS-cloned runtime prefix after inner code is signed.
+
+    App Sandbox can hang while loading a Mach-O inode hard-linked into two code
+    bundles even when codesign accepts both resource envelopes. APFS clonefile
+    gives every helper file an independent inode and identical signed bytes,
+    while sharing storage blocks copy-on-write. The helper and outer resource
+    seals are applied only after this function returns.
+    """
+    resources = app / "Contents" / "Resources"
+    helper_contents = helper_bundle / "Contents"
+    if helper_bundle.parent != app / "Contents" / "Helpers":
+        raise ValueError("helper bundle is outside the expected application location")
+    if not helper_contents.is_dir():
+        raise ValueError(f"helper bundle Contents is missing: {helper_contents}")
+    for name in HELPER_RUNTIME_DIRECTORIES:
+        source = resources / name
+        target = helper_contents / name
+        if not source.is_dir():
+            raise ValueError(f"runtime directory is missing: {source}")
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+        completed = subprocess.run(
+            ["/bin/cp", "-cR", str(source), str(target)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f"APFS clone failed for {source}: "
+                f"{completed.stderr.strip() or completed.stdout.strip()}"
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("app", type=Path)
@@ -75,6 +136,9 @@ def main() -> int:
     parser.add_argument("--main-entitlements", type=Path)
     parser.add_argument("--helper-entitlements", type=Path)
     parser.add_argument("--helper-name", default="semacad-shadow-worker")
+    parser.add_argument("--helper-bundle-name", default="SemaCADShadowWorker.app")
+    parser.add_argument("--hardened-runtime", action="store_true")
+    parser.add_argument("--timestamp", action="store_true")
     parser.add_argument("--release", action="store_true")
     arguments = parser.parse_args()
 
@@ -84,12 +148,23 @@ def main() -> int:
     if arguments.release and arguments.identity == "-":
         parser.error("release signing requires a Developer ID identity")
 
-    machos = sorted(
-        (path for path in app.rglob("*") if is_macho(path)),
-        key=lambda path: len(path.parts),
-        reverse=True,
-    )
-    main_executable = app / "Contents" / "MacOS" / "FreeCAD"
+    helper_bundle = app / "Contents" / "Helpers" / arguments.helper_bundle_name
+    if not helper_bundle.is_dir():
+        parser.error(f"helper bundle is missing: {helper_bundle}")
+
+    # Remove a view left by a previous signing pass. All source Mach-O and
+    # nested bundles must be signed before the cloned view is recreated.
+    helper_contents = helper_bundle / "Contents"
+    for name in HELPER_RUNTIME_DIRECTORIES:
+        target = helper_contents / name
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+
+    machos = unique_machos(app)
+    hardened_runtime = arguments.release or arguments.hardened_runtime
+    timestamp = arguments.release or arguments.timestamp
     for path in machos:
         entitlements = None
         if (
@@ -100,25 +175,37 @@ def main() -> int:
         run_codesign(
             path,
             arguments.identity,
-            hardened_runtime=arguments.release,
-            timestamp=arguments.release,
+            hardened_runtime=hardened_runtime,
+            timestamp=timestamp,
             entitlements=entitlements,
             identifier=("com.semacad.desktop.shadow-worker" if entitlements is not None else None),
         )
 
     for bundle in nested_bundles(app):
+        if bundle == helper_bundle:
+            continue
         run_codesign(
             bundle,
             arguments.identity,
-            hardened_runtime=arguments.release,
-            timestamp=arguments.release,
+            hardened_runtime=hardened_runtime,
+            timestamp=timestamp,
         )
+
+    rebuild_helper_runtime_view(app, helper_bundle)
+    run_codesign(
+        helper_bundle,
+        arguments.identity,
+        hardened_runtime=hardened_runtime,
+        timestamp=timestamp,
+        entitlements=arguments.helper_entitlements,
+        identifier="com.semacad.desktop.shadow-worker",
+    )
 
     run_codesign(
         app,
         arguments.identity,
-        hardened_runtime=arguments.release,
-        timestamp=arguments.release,
+        hardened_runtime=hardened_runtime,
+        timestamp=timestamp,
         entitlements=arguments.main_entitlements,
     )
     subprocess.run(
