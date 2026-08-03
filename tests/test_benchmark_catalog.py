@@ -18,10 +18,14 @@ class BenchmarkCatalogTests(unittest.TestCase):
         self.assertEqual(sum(item["group"] == "negative" for item in cases), 10)
         self.assertEqual(len({item["id"] for item in cases}), 40)
 
-    def test_catalog_does_not_claim_planned_fixtures_passed(self) -> None:
+    def test_all_positive_fixtures_have_executable_benchmark_evidence(self) -> None:
         root = Path(__file__).resolve().parents[1]
         catalog = json.loads((root / "benchmarks/catalog.v1.json").read_text(encoding="utf-8"))
-        self.assertTrue(any(item["fixtureStatus"] == "planned" for item in catalog["cases"]))
+        positive_cases = [item for item in catalog["cases"] if item["group"] != "negative"]
+        self.assertEqual(len(positive_cases), 30)
+        for case in positive_cases:
+            self.assertEqual(case["fixtureStatus"], "implemented", case["id"])
+            self.assertEqual(case["evidence"], f"test_benchmark_positive:{case['id']}")
         self.assertFalse(any(item.get("result") == "passed" for item in catalog["cases"]))
 
     def test_all_negative_cases_have_real_test_evidence(self) -> None:

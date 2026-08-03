@@ -200,6 +200,105 @@ class ProtocolTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
 
+    def test_nested_sketch_geometry_rejects_unknown_fields_at_runtime(self) -> None:
+        operation = Operation(
+            kind="add_sketch_geometry",
+            target_body="Body",
+            arguments={
+                "sketch": "Sketch",
+                "geometry": [{
+                    "kind": "circle",
+                    "geometryId": "profile",
+                    "center": {
+                        "x": {"dimension": "length", "siValue": "0"},
+                        "y": {"dimension": "length", "siValue": "0"},
+                    },
+                    "radius": {"dimension": "length", "siValue": "0.01"},
+                    "unexpected": True,
+                }],
+            },
+            write_names=("Sketch",),
+        )
+        with self.assertRaises(SemaError) as caught:
+            compile_manifest(
+                make_snapshot(),
+                CandidatePlan(task_id="task", summary="invalid nested field", proposed_operations=(operation,)),
+            )
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
+
+    def test_sketch_angle_rejects_length_dimension_at_runtime(self) -> None:
+        operation = Operation(
+            kind="add_sketch_geometry",
+            target_body="Body",
+            arguments={
+                "sketch": "Sketch",
+                "geometry": [{
+                    "kind": "arc",
+                    "geometryId": "arc",
+                    "center": {
+                        "x": {"dimension": "length", "siValue": "0"},
+                        "y": {"dimension": "length", "siValue": "0"},
+                    },
+                    "radius": {"dimension": "length", "siValue": "0.01"},
+                    "startAngle": {"dimension": "length", "siValue": "0"},
+                    "endAngle": {"dimension": "angle", "siValue": "1.57"},
+                }],
+            },
+            write_names=("Sketch",),
+        )
+        with self.assertRaises(SemaError) as caught:
+            compile_manifest(
+                make_snapshot(),
+                CandidatePlan(task_id="task", summary="invalid angle", proposed_operations=(operation,)),
+            )
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
+
+    def test_edit_sketch_requires_a_real_edit(self) -> None:
+        operation = Operation(
+            kind="edit_sketch",
+            target_body="Body",
+            arguments={"sketch": "Sketch", "geometryEdits": [], "constraintEdits": []},
+            write_names=("Sketch",),
+        )
+        with self.assertRaises(SemaError) as caught:
+            compile_manifest(
+                make_snapshot(),
+                CandidatePlan(task_id="task", summary="empty edit", proposed_operations=(operation,)),
+            )
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
+
+    def test_set_parameter_accepts_only_typed_non_float_scalars(self) -> None:
+        for value in (True, 4, "重命名凸台"):
+            manifest = compile_manifest(
+                make_snapshot(),
+                CandidatePlan(
+                    task_id="task",
+                    summary="typed parameter",
+                    proposed_operations=(Operation(
+                        kind="set_parameter",
+                        target_body="Body",
+                        arguments={"object": "Pad", "property": "Label", "value": value},
+                        write_names=("Pad",),
+                    ),),
+                ),
+            )
+            self.assertEqual(manifest.operations[0].arguments["value"], value)
+        with self.assertRaises(SemaError) as caught:
+            compile_manifest(
+                make_snapshot(),
+                CandidatePlan(
+                    task_id="task",
+                    summary="binary float",
+                    proposed_operations=(Operation(
+                        kind="set_parameter",
+                        target_body="Body",
+                        arguments={"object": "Pad", "property": "Length", "value": 0.02},
+                        write_names=("Pad",),
+                    ),),
+                ),
+            )
+        self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
+
 
 if __name__ == "__main__":
     unittest.main()

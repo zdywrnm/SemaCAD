@@ -41,6 +41,23 @@ class JsonSchemaTests(unittest.TestCase):
         errors = list(self.validator.iter_errors(candidate))
         self.assertTrue(errors)
 
+    def test_set_parameter_accepts_boolean_integer_and_short_label(self) -> None:
+        for value in (True, 4, "重命名凸台"):
+            candidate = {
+                "schemaVersion": "semacad.protocol.v1",
+                "taskId": "task",
+                "summary": "set typed parameter",
+                "proposedOperations": [{
+                    "kind": "set_parameter",
+                    "targetBody": "Body",
+                    "arguments": {"object": "Pad", "property": "Label", "value": value},
+                    "readRefs": [],
+                    "writeNames": ["Pad"],
+                }],
+                "clarificationQuestions": [],
+            }
+            self.assertEqual(list(self.validator.iter_errors(candidate)), [])
+
     def test_candidate_plan_matches_schema(self) -> None:
         candidate = {
             "schemaVersion": "semacad.protocol.v1",

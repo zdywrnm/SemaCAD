@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_RESOURCE = Path(os.environ["SEMACAD_APP_RESOURCE"])
+MODULE_ROOT = APP_RESOURCE / "Mod" / "SemaCAD"
+sys.path.insert(0, str(MODULE_ROOT / "vendor"))
+sys.path.insert(0, str(MODULE_ROOT))
+
+from PySide6 import QtCore, QtWidgets
+
+import FreeCAD as App
+import FreeCADGui as Gui
+
+from semacad_core.canonical import normalize_quantity
+from semacad_core.operations import compile_manifest
+from semacad_core.errors import ErrorCode, SemaError
+from semacad_core.protocol import CandidatePlan, Operation, ProviderContext
+from semacad_core.store import CompanionStore
+from semacad_freecad.adapter import FreeCADDocumentAdapter
+from semacad_freecad.snapshot import build_snapshot
+from semacad_freecad.worker_runner import ShadowWorkerRunner
+from semacad_ui.controller import (
+    PlanSession,
+    SemaCADController,
+    controller as workbench_controller,
+)
+from semacad_ui.ui import AgentDock
+
+
+def quantity(value: str, dimension: str = "length") -> dict[str, str]:
+    return normalize_quantity(value, dimension)
+
+
+def point(x: str, y: str) -> dict[str, dict[str, str]]:
+    return {"x": quantity(x), "y": quantity(y)}
+
+
+def geometry_ref(geometry_id: str, position: str = "whole") -> dict[str, str]:
+    return {"geometryId": geometry_id, "position": position}
+
+
+def circle_pad_operations() -> tuple[Operation, ...]:
+    return (
+        Operation(
+            kind="create_body",
+            target_body="Body",
+            arguments={"nameHint": "Body", "label": "GUI 验收主体"},
+            write_names=("Body",),
+        ),
+        Operation(
+            kind="create_sketch",
+            target_body="Body",
+            arguments={
+                "nameHint": "Sketch",
+                "label": "全约束圆",
+                "supportPlane": "XY_Plane",
+                "mapMode": "FlatFace",
+            },
+            write_names=("Sketch",),
+        ),
+        Operation(
+            kind="add_sketch_geometry",
+            target_body="Body",
+            arguments={
+                "sketch": "Sketch",
+                "geometry": [{
+                    "kind": "circle",
+                    "geometryId": "profile",
+                    "center": point("0", "0"),
+                    "radius": quantity("0.012"),
+                }],
+            },
+            write_names=("Sketch",),
+        ),
+        Operation(
+            kind="add_sketch_constraints",
+            target_body="Body",
+            arguments={
+                "sketch": "Sketch",
+                "constraints": [
+                    {
+                        "kind": "distanceX",
+                        "constraintId": "centerX",
+                        "references": [geometry_ref("profile", "center")],
+                        "value": quantity("0"),
+                    },
+                    {
+                        "kind": "distanceY",
+                        "constraintId": "centerY",
+                        "references": [geometry_ref("profile", "center")],
+                        "value": quantity("0"),
+                    },
+                    {
+                        "kind": "radius",
+                        "constraintId": "radius",
+                        "references": [geometry_ref("profile")],
+                        "value": quantity("0.012"),
+                    },
+                ],
+            },
+            write_names=("Sketch",),
+        ),
+        Operation(
+            kind="create_pad",
+            target_body="Body",
+            arguments={
+                "nameHint": "Pad",
+                "label": "圆柱凸台",
+                "sketch": "Sketch",
+                "length": quantity("0.02"),
+                "reversed": False,
+                "midplane": False,
+            },
+            write_names=("Pad",),
+        ),
+    )
+
+
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def main() -> None:
+    test_root = Path(os.environ["SEMACAD_GUI_TEST_ROOT"])
+    test_root.mkdir(parents=True, exist_ok=True)
+    application = QtWidgets.QApplication.instance()
+    assert application is not None
+
+    document = App.newDocument("SemaCADGUIAcceptance", "SemaCAD GUI Acceptance")
+    App.setActiveDocument(document.Name)
+    startup_wait = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(750, startup_wait.quit)
+    startup_wait.exec()
+    readiness_deadline = time.monotonic() + 60
+    while (
+        not workbench_controller._shadow_ready
+        and workbench_controller._shadow_readiness_error is None
+        and time.monotonic() < readiness_deadline
+    ):
+        application.processEvents()
+        time.sleep(0.025)
+    assert workbench_controller._shadow_readiness_started
+    assert workbench_controller._shadow_ready, workbench_controller._shadow_readiness_error
+    gui_document = Gui.getDocument(document.Name)
+    assert gui_document is not None
+    Gui.getMainWindow().hide()
+    gui_document.activeView().viewAxonometric()
+    user_file = test_root / "user-document.FCStd"
+    document.saveAs(str(user_file))
+    original_digest = file_digest(user_file)
+    document_id = "gui-acceptance-document"
+    snapshot = build_snapshot(document, document_instance_id=document_id, base_revision=0)
+    manifest = compile_manifest(
+        snapshot,
+        CandidatePlan(
+            task_id="gui-acceptance",
+            summary="创建圆柱凸台",
+            proposed_operations=circle_pad_operations(),
+        ),
+    )
+    base_path = test_root / "base.FCStd"
+    document.saveCopy(str(base_path))
+
+    helper_bundle = APP_RESOURCE.parent / "Helpers" / "SemaCADShadowWorker.app"
+    worker = ShadowWorkerRunner(
+        executable=helper_bundle / "Contents" / "MacOS" / "semacad-shadow-worker",
+        module_root=helper_bundle / "Contents" / "Mod" / "SemaCAD" / "vendor",
+        require_release_helper=True,
+        timeout_seconds=60,
+    )
+    preview = worker.simulate(base_path, manifest, test_root / "preview")
+
+    store = CompanionStore(test_root / "store", build_id="gui-acceptance")
+    adapter = FreeCADDocumentAdapter(
+        document,
+        document_instance_id=document_id,
+        base_revision=0,
+        checkpoint_root=store.checkpoint_root,
+        store=store,
+    )
+    controller = SemaCADController()
+    controller._store = store
+    controller._document_state[id(document)] = (document_id, 0)
+    dock = AgentDock(controller, Gui.getMainWindow())
+    Gui.getMainWindow().addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
+
+    # Compile/Shadow diagnostics may be sent back for at most three model
+    # revisions, but local paths and raw unexpected exception text must never
+    # enter ProviderContext or the revision prompt.
+    revision_task = "gui-revision-test"
+    revision_plan = CandidatePlan(
+        task_id=revision_task,
+        summary="修订测试",
+        proposed_operations=(),
+    )
+    revision_context = ProviderContext(
+        task_id=revision_task,
+        document_instance_id=document_id,
+        base_revision=0,
+        objects=(),
+        bound_refs=(),
+        capabilities=("L2:create_body",),
+        disclosure_categories=("capability.schema",),
+    )
+    controller._plan_sources[revision_task] = PlanSession(
+        document=document,
+        snapshot=snapshot,
+        provider_context=revision_context,
+        original_prompt="创建零件",
+        continuation=[],
+    )
+    revision_requests = []
+    real_runtime_request = controller.runtime_request
+    controller.runtime_request = lambda method, params, on_success, on_failure: revision_requests.append(
+        (method, params)
+    )
+    controller._request_plan_revision(
+        revision_task,
+        revision_plan,
+        "compile",
+        RuntimeError("/Users/private/project/model.FCStd should never be disclosed"),
+        dock,
+    )
+    assert len(revision_requests) == 1
+    assert revision_requests[0][0] == "provider.plan"
+    serialized_revision = str(revision_requests[0][1])
+    assert "/Users/private" not in serialized_revision
+    assert "VALIDATION_FAILED" in serialized_revision
+    controller._plan_sources[revision_task].revision_count = 3
+    controller._request_plan_revision(
+        revision_task,
+        revision_plan,
+        "shadow",
+        SemaError(ErrorCode.VALIDATION_FAILED, "sketch is under-constrained"),
+        dock,
+    )
+    assert len(revision_requests) == 1
+    assert revision_task not in controller._plan_sources
+    controller.runtime_request = real_runtime_request
+    from pivy import coin  # noqa: F401 - registers SWIG scenegraph wrappers
+
+    view_root = gui_document.activeView().getSceneGraph()
+    children_before = view_root.getNumChildren()
+
+    controller._preview_ready(document, adapter, manifest, preview, dock)
+    application.processEvents()
+    assert controller._pending_preview is not None
+    assert controller._preview_overlay is not None
+    assert view_root.getNumChildren() == children_before + 1
+    assert dock.confirm_button.isEnabled()
+    assert document.getObject("Body") is None
+    assert file_digest(user_file) == original_digest
+
+    controller.confirm_preview(dock)
+    application.processEvents()
+    body = document.getObject("Body")
+    assert body is not None and body.Tip is document.getObject("Pad")
+    assert body.Tip.Shape.isValid() and len(body.Tip.Shape.Solids) == 1
+    assert document.getObject("Sketch").FullyConstrained
+    assert controller._pending_preview is None
+    assert controller._preview_overlay is None
+    assert view_root.getNumChildren() == children_before
+    assert not dock.confirm_button.isEnabled()
+    assert file_digest(user_file) == original_digest
+    assert Path(document.FileName) == user_file
+    record = store.get_operation(manifest.idempotency_key)
+    assert record is not None and record.status == "committed"
+    assert record.pre_checkpoint and Path(record.pre_checkpoint).is_file()
+    assert record.post_checkpoint and Path(record.post_checkpoint).is_file()
+    assert os.stat(record.pre_checkpoint).st_mode & 0o777 == 0o400
+    assert os.stat(record.post_checkpoint).st_mode & 0o777 == 0o400
+
+    # Crash recovery must open a new writable copy of the immutable pre-state;
+    # neither the original FCStd nor its checkpoint may be overwritten.
+    crash_checkpoint = store.checkpoint_root / document_id / "crash-pre.FCStd"
+    document.saveCopy(str(crash_checkpoint))
+    store.register_checkpoint(
+        "gui-crash-pre",
+        document_id,
+        "gui-crash-operation",
+        "pre",
+        crash_checkpoint,
+    )
+    crash_key = "gui-crash-operation:gui-crash-manifest"
+    store._connection.execute(
+        """
+        INSERT INTO operations(
+            idempotency_key, document_instance_id, operation_id, manifest_hash,
+            status, pre_checkpoint, started_at
+        ) VALUES (?, ?, 'gui-crash-operation', 'gui-crash-manifest',
+                  'committing', ?, 1)
+        """,
+        (crash_key, document_id, str(crash_checkpoint.resolve())),
+    )
+    original_get_item = QtWidgets.QInputDialog.getItem
+    original_information = QtWidgets.QMessageBox.information
+    original_critical = QtWidgets.QMessageBox.critical
+    messages: list[tuple[str, str]] = []
+    QtWidgets.QInputDialog.getItem = staticmethod(
+        lambda parent, title, label, items, current, editable: (items[0], True)
+    )
+    QtWidgets.QMessageBox.information = staticmethod(
+        lambda parent, title, message: messages.append((title, message))
+    )
+    QtWidgets.QMessageBox.critical = staticmethod(
+        lambda parent, title, message: (_ for _ in ()).throw(
+            AssertionError(f"unexpected recovery error: {title}: {message}")
+        )
+    )
+    documents_before_recovery = set(App.listDocuments())
+    try:
+        controller.show_recovery_status()
+    finally:
+        QtWidgets.QInputDialog.getItem = original_get_item
+        QtWidgets.QMessageBox.information = original_information
+        QtWidgets.QMessageBox.critical = original_critical
+    recovered_record = store.get_operation(crash_key)
+    assert recovered_record is not None and recovered_record.status == "recovered"
+    recovery_copy = Path(recovered_record.result["recoveryCopy"])
+    assert recovery_copy.is_file()
+    assert recovery_copy.parent == store.recovery_root.resolve()
+    assert os.stat(recovery_copy).st_mode & 0o777 == 0o600
+    assert os.stat(crash_checkpoint).st_mode & 0o777 == 0o400
+    assert file_digest(user_file) == original_digest
+    recovered_names = set(App.listDocuments()).difference(documents_before_recovery)
+    assert len(recovered_names) == 1
+    recovered_document = App.getDocument(recovered_names.pop())
+    assert Path(recovered_document.FileName).resolve() == recovery_copy
+    assert recovered_document.getObject("Body") is not None
+    assert any(title == "已打开恢复副本" for title, _ in messages)
+    App.closeDocument(recovered_document.Name)
+    print("SEMACAD_GUI_COMMIT_FLOW_OK", flush=True)
+
+    dock.close()
+    controller.shutdown()
+    App.closeDocument(document.Name)
+    QtCore.QTimer.singleShot(0, application.quit)
+
+
+def run_after_gui_startup() -> None:
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        print("SEMACAD_GUI_COMMIT_FLOW_FAILED", flush=True)
+        if App.ActiveDocument is not None:
+            App.closeDocument(App.ActiveDocument.Name)
+        application = QtWidgets.QApplication.instance()
+        if application is not None:
+            QtCore.QTimer.singleShot(0, application.quit)
+
+
+QtCore.QTimer.singleShot(250, run_after_gui_startup)

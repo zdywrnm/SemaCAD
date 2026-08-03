@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import json
+import ssl
 import unittest
+from urllib import error
 
 from semacad_agent.keychain import MemoryCredentialStore
-from semacad_agent.providers import DeepSeekProvider, PreviewMockProvider, ProviderReply
+from semacad_agent.providers import (
+    DeepSeekProvider,
+    PreviewMockProvider,
+    ProviderReply,
+    _readonly_result,
+    operation_contract,
+)
 from semacad_agent.runtime import AgentRuntimeService
 from semacad_core.errors import ErrorCode, SemaError
-from semacad_core.protocol import CandidatePlan, ProviderContext, SCHEMA_VERSION
+from semacad_core.protocol import CandidatePlan, ProviderContext, SCHEMA_VERSION, SemaRef
 
 
 def context() -> ProviderContext:
@@ -20,6 +28,51 @@ def context() -> ProviderContext:
         capabilities=("query_snapshot",),
         disclosure_categories=("object.identity",),
     )
+
+
+def create_body_context() -> ProviderContext:
+    return ProviderContext(
+        task_id="task-1",
+        document_instance_id="doc-1",
+        base_revision=0,
+        objects=(),
+        bound_refs=(),
+        capabilities=("create_body",),
+        disclosure_categories=("capability.schema",),
+    )
+
+
+def create_body_candidate() -> dict[str, object]:
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "taskId": "task-1",
+        "summary": "创建零件 Body",
+        "proposedOperations": [
+            {
+                "kind": "create_body",
+                "targetBody": "Body",
+                "arguments": {"nameHint": "Body", "label": "零件"},
+                "readRefs": [],
+                "writeNames": ["Body"],
+            }
+        ],
+        "clarificationQuestions": [],
+    }
+
+
+def rectangle_recipe_arguments() -> dict[str, object]:
+    quantity = lambda value: {"dimension": "length", "siValue": value}
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "taskId": "task-1",
+        "summary": "创建矩形凸台",
+        "targetBody": "Body",
+        "supportPlane": "XY_Plane",
+        "origin": {"x": quantity("0"), "y": quantity("0")},
+        "width": quantity("0.04"),
+        "height": quantity("0.02"),
+        "length": quantity("0.01"),
+    }
 
 
 class FakeProvider:
@@ -48,6 +101,78 @@ class FakeHttpResponse:
 
 
 class AgentRuntimeTests(unittest.TestCase):
+    def test_l0_and_disclosed_l1_queries_are_read_only_and_minimal(self) -> None:
+        bound = SemaRef(
+            kind="identity",
+            document_instance_id="doc-1",
+            base_revision=4,
+            object_name="Sketch",
+            object_type="Sketcher::SketchObject",
+            body_name="Body",
+        )
+        query_context = ProviderContext(
+            task_id="task-query",
+            document_instance_id="doc-1",
+            base_revision=4,
+            objects=(
+                {
+                    "name": "Sketch",
+                    "label": "草图",
+                    "typeId": "Sketcher::SketchObject",
+                    "bodyName": "Body",
+                    "dependencies": [],
+                    "properties": {
+                        "FullyConstrained": True,
+                        "Constraints": [{"constraintId": "width", "type": "Distance"}],
+                    },
+                    "diagnostics": ["Up-to-date"],
+                },
+            ),
+            bound_refs=(bound,),
+            capabilities=(
+                "L0:inspect_document",
+                "L0:inspect_object",
+                "L0:inspect_selection",
+                "L0:get_diagnostics",
+                "L1:inspect_sketch_constraints",
+            ),
+            disclosure_categories=("object.identity", "selection.references"),
+        )
+
+        def invoke(name: str, arguments: dict[str, object]) -> dict[str, object]:
+            return _readonly_result(
+                {
+                    "id": name,
+                    "function": {"name": name, "arguments": json.dumps(arguments)},
+                },
+                query_context,
+            )
+
+        document = invoke("inspect_document", {})
+        self.assertEqual(document["disclosedObjectNames"], ["Sketch"])
+        self.assertNotIn("path", json.dumps(document).lower())
+        self.assertEqual(invoke("inspect_selection", {})["boundRefs"][0]["objectName"], "Sketch")
+        self.assertEqual(invoke("get_diagnostics", {})["diagnostics"][0]["objectName"], "Sketch")
+        constraints = invoke("inspect_sketch_constraints", {"name": "Sketch"})
+        self.assertTrue(constraints["fullyConstrained"])
+        self.assertEqual(
+            invoke("inspect_object", {"name": "Undisclosed"})["status"],
+            "not_disclosed",
+        )
+
+    def test_operation_contract_is_versioned_and_contains_no_local_path(self) -> None:
+        contract = operation_contract("create_body")
+        self.assertEqual(contract["kind"], "create_body")
+        self.assertEqual(contract["argumentsSchema"], {"$ref": "#/$defs/BaseArgs"})
+        self.assertIn("BaseArgs", contract["$defs"])
+        self.assertTrue(any("first operation" in item for item in contract["rules"]))
+        encoded = json.dumps(contract, ensure_ascii=False)
+        self.assertNotIn("/Users/", encoded)
+        self.assertNotIn("semacad-desktop", encoded)
+        with self.assertRaises(SemaError) as caught:
+            operation_contract("not_an_operation")
+        self.assertEqual(caught.exception.code, ErrorCode.UNSUPPORTED_OPERATION)
+
     def test_credentials_are_returned_as_status_only(self) -> None:
         credentials = MemoryCredentialStore()
         service = AgentRuntimeService(credentials, {"deepseek": FakeProvider()})
@@ -87,9 +212,21 @@ class AgentRuntimeTests(unittest.TestCase):
             raise TimeoutError("provider unavailable")
 
         provider = DeepSeekProvider(opener=unavailable)
+        self.assertEqual(provider.model, "deepseek-v4-flash")
         with self.assertRaises(SemaError) as caught:
             provider.plan(api_key="secret", prompt="test", context=context())
         self.assertEqual(caught.exception.code, ErrorCode.PROVIDER_ERROR)
+
+    def test_provider_tls_failure_is_classified_without_exposing_transport_details(self) -> None:
+        def invalid_certificate(*_: object, **__: object):
+            raise error.URLError(ssl.SSLCertVerificationError(1, "private transport detail"))
+
+        provider = DeepSeekProvider(opener=invalid_certificate)
+        with self.assertRaises(SemaError) as caught:
+            provider.plan(api_key="secret", prompt="test", context=context())
+        self.assertEqual(caught.exception.code, ErrorCode.PROVIDER_ERROR)
+        self.assertEqual(str(caught.exception), "PROVIDER_ERROR: DeepSeek TLS certificate verification failed")
+        self.assertNotIn("private transport detail", str(caught.exception))
 
     def test_hello_version_mismatch_is_rejected(self) -> None:
         service = AgentRuntimeService(MemoryCredentialStore(), {"deepseek": FakeProvider()})
@@ -190,3 +327,229 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(second_messages[-2]["reasoning_content"], "inspect-first")
         self.assertEqual(second_messages[-1]["role"], "tool")
         self.assertEqual(second_messages[-1]["tool_call_id"], "query-1")
+
+    def test_undisclosed_operation_contract_requires_bounded_revision(self) -> None:
+        candidate = create_body_candidate()
+        response = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "plan",
+                "tool_calls": [{
+                    "id": "plan-1",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_candidate_plan",
+                        "arguments": json.dumps(candidate),
+                    },
+                }],
+            }}]
+        }
+        responses = [response, response]
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret", prompt="创建 Body", context=create_body_context(), thinking=True
+        )
+        self.assertEqual(reply.candidate_plan.proposed_operations[0].kind, "create_body")
+        revision = json.loads(bodies[1]["messages"][-1]["content"])
+        self.assertEqual(revision["status"], "revision_required")
+        self.assertEqual(
+            revision["operationContracts"]["create_body"]["kind"],
+            "create_body",
+        )
+
+    def test_explicit_operation_schema_call_avoids_revision_round(self) -> None:
+        candidate = create_body_candidate()
+        responses = [
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "inspect",
+                    "tool_calls": [{
+                        "id": "schema-1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_operation_schema",
+                            "arguments": json.dumps({"kind": "create_body"}),
+                        },
+                    }],
+                }}]
+            },
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "plan",
+                    "tool_calls": [{
+                        "id": "plan-1",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_candidate_plan",
+                            "arguments": json.dumps(candidate),
+                        },
+                    }],
+                }}]
+            },
+        ]
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret", prompt="创建 Body", context=create_body_context(), thinking=True
+        )
+        self.assertEqual(reply.candidate_plan.proposed_operations[0].kind, "create_body")
+        schema_result = json.loads(bodies[1]["messages"][-1]["content"])
+        self.assertEqual(schema_result["status"], "ok")
+        self.assertEqual(len(bodies), 2)
+
+    def test_continuation_preserves_disclosed_contracts_across_revision_request(self) -> None:
+        candidate = create_body_candidate()
+        response = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "revised",
+                "tool_calls": [{
+                    "id": "plan-revised",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_candidate_plan",
+                        "arguments": json.dumps(candidate),
+                    },
+                }],
+            }}]
+        }
+        contract_result = {
+            "status": "revision_required",
+            "operationContracts": {"create_body": operation_contract("create_body")},
+        }
+        previous = [
+            {
+                "role": "assistant",
+                "content": "",
+                "reasoning_content": "previous",
+                "tool_calls": [{
+                    "id": "old-plan",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_candidate_plan",
+                        "arguments": json.dumps(candidate),
+                    },
+                }],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "old-plan",
+                "content": json.dumps(contract_result),
+            },
+        ]
+        calls = []
+
+        def opener(req, timeout):
+            calls.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(response)
+
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="根据本地诊断修订",
+            context=create_body_context(),
+            messages=previous,
+            thinking=True,
+        )
+        self.assertEqual(reply.candidate_plan.proposed_operations[0].kind, "create_body")
+        self.assertEqual(len(calls), 1)
+
+    def test_disclosed_l3_recipe_expands_before_candidate_reaches_harness(self) -> None:
+        raw = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "use maintained recipe",
+                "tool_calls": [{
+                    "id": "recipe-1",
+                    "type": "function",
+                    "function": {
+                        "name": "recipe_fully_constrained_rectangle_pad",
+                        "arguments": json.dumps(rectangle_recipe_arguments()),
+                    },
+                }],
+            }}]
+        }
+        captured = {}
+
+        def opener(req, timeout):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeHttpResponse(raw)
+
+        recipe_context = ProviderContext(
+            task_id="task-1",
+            document_instance_id="doc-1",
+            base_revision=0,
+            objects=(),
+            bound_refs=(),
+            capabilities=("L3:recipe_fully_constrained_rectangle_pad",),
+            disclosure_categories=("capability.schema",),
+        )
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="创建矩形凸台",
+            context=recipe_context,
+            thinking=True,
+        )
+        self.assertEqual(len(reply.candidate_plan.proposed_operations), 5)
+        self.assertEqual(reply.candidate_plan.proposed_operations[-1].kind, "create_pad")
+        tool_names = {
+            item["function"]["name"] for item in captured["body"]["tools"]
+        }
+        self.assertIn("recipe_fully_constrained_rectangle_pad", tool_names)
+
+    def test_plain_text_response_forces_schema_tool_without_parsing_prose(self) -> None:
+        candidate = {
+            "schemaVersion": SCHEMA_VERSION,
+            "taskId": "task-1",
+            "summary": "需要澄清",
+            "proposedOperations": [],
+            "clarificationQuestions": ["请提供尺寸"],
+        }
+        responses = [
+            {
+                "choices": [{"message": {
+                    "content": "自由文本不能成为计划",
+                    "reasoning_content": "first attempt",
+                }}]
+            },
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "forced tool",
+                    "tool_calls": [{
+                        "id": "plan-forced",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_candidate_plan",
+                            "arguments": json.dumps(candidate),
+                        },
+                    }],
+                }}]
+            },
+        ]
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret", prompt="test", context=context(), thinking=True
+        )
+        self.assertEqual(reply.candidate_plan.clarification_questions, ("请提供尺寸",))
+        self.assertEqual(bodies[0]["tool_choice"], "auto")
+        self.assertEqual(
+            bodies[1]["tool_choice"],
+            {"type": "function", "function": {"name": "propose_candidate_plan"}},
+        )
+        self.assertNotIn("自由文本不能成为计划", json.dumps(bodies[1], ensure_ascii=False))

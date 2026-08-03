@@ -1,15 +1,32 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Any
 
 from semacad_core.canonical import normalize_decimal
 from semacad_core.errors import ErrorCode, SemaError
 
 
-def _decimal_string(value: float | int | str | Decimal) -> str:
-    return normalize_decimal(format(Decimal(str(value)), "f"))
+DERIVED_FRACTIONAL_DIGITS = {
+    "length": 12,
+    "angle": 12,
+    "area": 15,
+    "volume": 18,
+    "dimensionless": 12,
+}
+
+
+def derived_decimal(value: float | int | str | Decimal, dimension: str) -> str:
+    digits = DERIVED_FRACTIONAL_DIGITS[dimension]
+    quantum = Decimal(1).scaleb(-digits)
+    decimal_value = Decimal(str(value))
+    if not decimal_value.is_finite():
+        raise ValueError("derived CAD measurement must be finite")
+    with localcontext() as context:
+        context.prec = max(50, abs(decimal_value.adjusted()) + digits + 10)
+        rounded = decimal_value.quantize(quantum, rounding=ROUND_HALF_EVEN)
+    return normalize_decimal(format(rounded, "f"))
 
 
 def quantity_to_freecad_number(raw: Any) -> float:
@@ -38,20 +55,23 @@ def freecad_quantity_to_protocol(value: Any) -> dict[str, str] | None:
             converted = value.getValueAs(unit)
         except Exception:
             continue
-        return {"dimension": dimension, "siValue": _decimal_string(converted.Value)}
+        return {"dimension": dimension, "siValue": derived_decimal(converted.Value, dimension)}
     try:
-        return {"dimension": "dimensionless", "siValue": _decimal_string(value.Value)}
+        return {
+            "dimension": "dimensionless",
+            "siValue": derived_decimal(value.Value, "dimensionless"),
+        }
     except Exception:
         return None
 
 
 def millimetres_to_metres(value: float) -> str:
-    return _decimal_string(Decimal(str(value)) / Decimal(1000))
+    return derived_decimal(Decimal(str(value)) / Decimal(1000), "length")
 
 
 def square_millimetres_to_square_metres(value: float) -> str:
-    return _decimal_string(Decimal(str(value)) / Decimal(1_000_000))
+    return derived_decimal(Decimal(str(value)) / Decimal(1_000_000), "area")
 
 
 def cubic_millimetres_to_cubic_metres(value: float) -> str:
-    return _decimal_string(Decimal(str(value)) / Decimal(1_000_000_000))
+    return derived_decimal(Decimal(str(value)) / Decimal(1_000_000_000), "volume")

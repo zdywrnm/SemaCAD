@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+import re
 from typing import Any
 
 from .canonical import normalize_quantity, semantic_fingerprint
@@ -18,6 +19,9 @@ MANDATORY_INVARIANTS = (
     "agentEditedSketches.fullyConstrained",
     "stockFreeCADObjectsOnly",
 )
+
+PROTOCOL_DIMENSIONS = frozenset({"length", "angle", "area", "volume", "dimensionless"})
+SKETCH_ALIAS = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
 
 
 _ARGUMENT_RULES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
@@ -87,9 +91,17 @@ _ARGUMENT_RULES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }
 
 
-def _validate_quantity(raw: Any, name: str) -> None:
+def _validate_quantity(raw: Any, name: str, expected_dimension: str | None = None) -> None:
     if not isinstance(raw, Mapping) or set(raw) != {"siValue", "dimension"}:
         raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} must be a canonical quantity")
+    if raw["dimension"] not in PROTOCOL_DIMENSIONS:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} has an unsupported physical dimension")
+    if expected_dimension is not None and raw["dimension"] != expected_dimension:
+        raise SemaError(
+            ErrorCode.INVALID_SCHEMA,
+            f"{name} must use the {expected_dimension} dimension",
+            {"actual": raw["dimension"]},
+        )
     normalized = normalize_quantity(raw["siValue"], raw["dimension"])
     if dict(raw) != normalized:
         raise SemaError(
@@ -97,6 +109,186 @@ def _validate_quantity(raw: Any, name: str) -> None:
             f"{name} is not normalized",
             {"expected": normalized},
         )
+
+
+def _exact_mapping(
+    raw: Any,
+    name: str,
+    *,
+    required: frozenset[str],
+    optional: frozenset[str] = frozenset(),
+) -> Mapping[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} must be an object")
+    actual = set(raw)
+    unknown = actual.difference(required).difference(optional)
+    missing = required.difference(actual)
+    if unknown or missing:
+        raise SemaError(
+            ErrorCode.INVALID_SCHEMA,
+            f"{name} has invalid fields",
+            {"unknown": sorted(unknown), "missing": sorted(missing)},
+        )
+    return raw
+
+
+def _nonempty_string(value: Any, name: str, *, alias: bool = False) -> str:
+    if not isinstance(value, str) or not value:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} must be a non-empty string")
+    if alias and not SKETCH_ALIAS.fullmatch(value):
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} is not a valid stable alias")
+    return value
+
+
+def _validate_point(raw: Any, name: str) -> None:
+    value = _exact_mapping(raw, name, required=frozenset({"x", "y"}))
+    _validate_quantity(value["x"], f"{name}.x", "length")
+    _validate_quantity(value["y"], f"{name}.y", "length")
+
+
+def _validate_parameter_value(raw: Any, name: str) -> None:
+    if isinstance(raw, Mapping):
+        _validate_quantity(raw, name)
+        return
+    if isinstance(raw, bool):
+        return
+    if isinstance(raw, int):
+        return
+    if isinstance(raw, str):
+        if not raw or len(raw) > 128 or any(ord(character) < 32 or ord(character) == 127 for character in raw):
+            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} must be printable text up to 128 characters")
+        return
+    raise SemaError(
+        ErrorCode.INVALID_SCHEMA,
+        f"{name} must be a canonical quantity, boolean, integer, or short text",
+    )
+
+
+def _validate_sketch_geometry(raw: Any, name: str) -> None:
+    if not isinstance(raw, Mapping):
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name} must be an object")
+    kind = raw.get("kind")
+    field_sets = {
+        "line": (frozenset({"kind", "geometryId", "start", "end"}), frozenset()),
+        "polyline": (frozenset({"kind", "geometryId", "points", "closed"}), frozenset()),
+        "rectangle": (frozenset({"kind", "geometryId", "origin", "width", "height"}), frozenset()),
+        "circle": (frozenset({"kind", "geometryId", "center", "radius"}), frozenset()),
+        "arc": (
+            frozenset({"kind", "geometryId", "center", "radius", "startAngle", "endAngle"}),
+            frozenset(),
+        ),
+    }
+    if kind not in field_sets:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.kind is unsupported")
+    value = _exact_mapping(raw, name, required=field_sets[str(kind)][0])
+    _nonempty_string(value["geometryId"], f"{name}.geometryId", alias=True)
+    if kind == "line":
+        _validate_point(value["start"], f"{name}.start")
+        _validate_point(value["end"], f"{name}.end")
+    elif kind == "polyline":
+        points = value["points"]
+        if not isinstance(points, list) or len(points) < 2:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.points must contain at least two points")
+        for index, point in enumerate(points):
+            _validate_point(point, f"{name}.points[{index}]")
+        if not isinstance(value["closed"], bool):
+            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.closed must be boolean")
+    elif kind == "rectangle":
+        _validate_point(value["origin"], f"{name}.origin")
+        _validate_quantity(value["width"], f"{name}.width", "length")
+        _validate_quantity(value["height"], f"{name}.height", "length")
+    else:
+        _validate_point(value["center"], f"{name}.center")
+        _validate_quantity(value["radius"], f"{name}.radius", "length")
+        if kind == "arc":
+            _validate_quantity(value["startAngle"], f"{name}.startAngle", "angle")
+            _validate_quantity(value["endAngle"], f"{name}.endAngle", "angle")
+
+
+def _validate_sketch_constraint(raw: Any, name: str) -> None:
+    value = _exact_mapping(
+        raw,
+        name,
+        required=frozenset({"kind", "constraintId", "references"}),
+        optional=frozenset({"value"}),
+    )
+    kind = value["kind"]
+    allowed_kinds = {
+        "coincidence", "horizontal", "vertical", "parallel", "perpendicular",
+        "tangent", "equal", "symmetric", "distance", "distanceX", "distanceY",
+        "radius", "diameter", "angle",
+    }
+    if kind not in allowed_kinds:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.kind is unsupported")
+    _nonempty_string(value["constraintId"], f"{name}.constraintId", alias=True)
+    references = value["references"]
+    if not isinstance(references, list) or not references:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.references must be a non-empty array")
+    for index, raw_reference in enumerate(references):
+        reference = _exact_mapping(
+            raw_reference,
+            f"{name}.references[{index}]",
+            required=frozenset({"geometryId"}),
+            optional=frozenset({"position"}),
+        )
+        _nonempty_string(reference["geometryId"], f"{name}.references[{index}].geometryId")
+        if reference.get("position", "whole") not in {"start", "end", "center", "whole"}:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.references[{index}].position is invalid")
+    dimension_kinds = {"distance", "distanceX", "distanceY", "radius", "diameter", "angle"}
+    if kind in dimension_kinds:
+        if "value" not in value:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.value is required for {kind}")
+        expected = "angle" if kind == "angle" else "length"
+        _validate_quantity(value["value"], f"{name}.value", expected)
+    elif "value" in value:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, f"{name}.value is not allowed for {kind}")
+
+
+def _validate_edit_sketch(arguments: Mapping[str, Any]) -> None:
+    geometry_edits = arguments.get("geometryEdits", [])
+    constraint_edits = arguments.get("constraintEdits", [])
+    if not isinstance(geometry_edits, list) or not isinstance(constraint_edits, list):
+        raise SemaError(ErrorCode.INVALID_SCHEMA, "edit_sketch edits must be arrays")
+    if not geometry_edits and not constraint_edits:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, "edit_sketch requires at least one edit")
+    for index, raw in enumerate(geometry_edits):
+        value = _exact_mapping(
+            raw,
+            f"edit_sketch.geometryEdits[{index}]",
+            required=frozenset({"operation", "geometryId"}),
+            optional=frozenset({"geometry"}),
+        )
+        if value["operation"] not in {"replace", "delete"}:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "unsupported geometry edit operation")
+        target = _nonempty_string(value["geometryId"], "edit_sketch.geometryId")
+        if value["operation"] == "replace":
+            if "geometry" not in value:
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "geometry replacement is missing geometry")
+            _validate_sketch_geometry(value["geometry"], f"edit_sketch.geometryEdits[{index}].geometry")
+            if value["geometry"]["geometryId"] != target:
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "replacement geometryId must preserve the target")
+        elif "geometry" in value:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "geometry delete must not contain geometry")
+    for index, raw in enumerate(constraint_edits):
+        value = _exact_mapping(
+            raw,
+            f"edit_sketch.constraintEdits[{index}]",
+            required=frozenset({"operation", "constraintId"}),
+            optional=frozenset({"constraint"}),
+        )
+        if value["operation"] not in {"replace", "delete"}:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "unsupported constraint edit operation")
+        target = _nonempty_string(value["constraintId"], "edit_sketch.constraintId", alias=True)
+        if value["operation"] == "replace":
+            if "constraint" not in value:
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "constraint replacement is missing constraint")
+            _validate_sketch_constraint(
+                value["constraint"], f"edit_sketch.constraintEdits[{index}].constraint"
+            )
+            if value["constraint"]["constraintId"] != target:
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "replacement constraintId must preserve the target")
+        elif "constraint" in value:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "constraint delete must not contain constraint")
 
 
 def validate_operation(operation: Operation) -> None:
@@ -110,27 +302,39 @@ def validate_operation(operation: Operation) -> None:
             f"invalid arguments for {operation.kind}",
             {"unknown": sorted(unknown), "missing": sorted(missing)},
         )
-    quantity_fields = {
-        "offset",
-        "length",
-        "angle",
-        "diameter",
-        "depth",
-        "radius",
-        "size",
-        "spacing",
-        "value",
-    }
-    for name in quantity_fields.intersection(actual):
-        _validate_quantity(operation.arguments[name], f"{operation.kind}.{name}")
+    length_fields = {"offset", "length", "diameter", "depth", "radius", "size", "spacing"}
+    for name in length_fields.intersection(actual):
+        _validate_quantity(operation.arguments[name], f"{operation.kind}.{name}", "length")
+    if "angle" in actual:
+        _validate_quantity(operation.arguments["angle"], f"{operation.kind}.angle", "angle")
+    if operation.kind == "set_parameter":
+        _validate_parameter_value(operation.arguments["value"], "set_parameter.value")
+    elif "value" in actual:
+        _validate_quantity(operation.arguments["value"], f"{operation.kind}.value")
     if "occurrences" in actual:
         occurrences = operation.arguments["occurrences"]
         if not isinstance(occurrences, int) or isinstance(occurrences, bool) or occurrences < 2:
             raise SemaError(ErrorCode.INVALID_SCHEMA, "pattern occurrences must be an integer >= 2")
-    if operation.kind in {"add_sketch_geometry", "add_sketch_constraints"}:
-        key = "geometry" if operation.kind == "add_sketch_geometry" else "constraints"
-        if not isinstance(operation.arguments[key], list) or not operation.arguments[key]:
-            raise SemaError(ErrorCode.INVALID_SCHEMA, f"{operation.kind}.{key} must be a non-empty array")
+    if operation.kind == "add_sketch_geometry":
+        geometry = operation.arguments["geometry"]
+        if not isinstance(geometry, list) or not geometry:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "add_sketch_geometry.geometry must be a non-empty array")
+        for index, item in enumerate(geometry):
+            _validate_sketch_geometry(item, f"add_sketch_geometry.geometry[{index}]")
+    if operation.kind == "add_sketch_constraints":
+        constraints = operation.arguments["constraints"]
+        if not isinstance(constraints, list) or not constraints:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "add_sketch_constraints.constraints must be a non-empty array")
+        aliases: set[str] = set()
+        for index, item in enumerate(constraints):
+            _validate_sketch_constraint(item, f"add_sketch_constraints.constraints[{index}]")
+            alias = item["constraintId"]
+            if alias in aliases:
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "constraintId values must be unique")
+            aliases.add(alias)
+    if operation.kind == "edit_sketch":
+        _nonempty_string(operation.arguments["sketch"], "edit_sketch.sketch")
+        _validate_edit_sketch(operation.arguments)
 
 
 def build_base_state(

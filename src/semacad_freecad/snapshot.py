@@ -4,12 +4,12 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from semacad_core.canonical import normalize_decimal
 from semacad_core.protocol import SemaRef, SemaSnapshot, SnapshotObject
 
 from .runtime import runtime_version_matrix
 from .units import (
     cubic_millimetres_to_cubic_metres,
+    derived_decimal,
     freecad_quantity_to_protocol,
     millimetres_to_metres,
     square_millimetres_to_square_metres,
@@ -54,7 +54,10 @@ def _serialize_property(value: Any) -> Any:
     if isinstance(value, list):
         return [_serialize_property(item) for item in value]
     if isinstance(value, float):
-        return {"dimension": "dimensionless", "siValue": normalize_decimal(str(value))}
+        return {
+            "dimension": "dimensionless",
+            "siValue": derived_decimal(value, "dimensionless"),
+        }
     return str(value)
 
 
@@ -74,7 +77,7 @@ def _body_name(obj: Any) -> str | None:
 
 
 def _shape_summary(obj: Any) -> dict[str, Any] | None:
-    if obj.TypeId.startswith("App::"):
+    if obj.TypeId.startswith("App::") or obj.TypeId == "PartDesign::Plane":
         return None
     shape = getattr(obj, "Shape", None)
     if shape is None or getattr(shape, "isNull", lambda: True)():
@@ -123,8 +126,12 @@ def _properties(obj: Any) -> dict[str, Any]:
         result["GeometryCount"] = int(obj.GeometryCount)
         result["ConstraintCount"] = int(obj.ConstraintCount)
         result["FullyConstrained"] = bool(obj.FullyConstrained)
-        result["Geometry"] = [_sketch_geometry(item) for item in obj.Geometry]
-        result["Constraints"] = [_sketch_constraint(item) for item in obj.Constraints]
+        result["Geometry"] = [
+            _sketch_geometry(obj, index, item) for index, item in enumerate(obj.Geometry)
+        ]
+        result["Constraints"] = [
+            _sketch_constraint(obj, index, item) for index, item in enumerate(obj.Constraints)
+        ]
     return result
 
 
@@ -136,8 +143,11 @@ def _vector(value: Any) -> dict[str, str]:
     }
 
 
-def _sketch_geometry(geometry: Any) -> dict[str, Any]:
-    result: dict[str, Any] = {"typeId": geometry.TypeId}
+def _sketch_geometry(sketch: Any, index: int, geometry: Any) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "geometryId": f"GeometryId:{int(sketch.getGeometryId(index))}",
+        "typeId": geometry.TypeId,
+    }
     for name in ("StartPoint", "EndPoint", "Center"):
         if hasattr(geometry, name):
             result[name[0].lower() + name[1:]] = _vector(getattr(geometry, name))
@@ -145,19 +155,49 @@ def _sketch_geometry(geometry: Any) -> dict[str, Any]:
         result["radiusMetres"] = millimetres_to_metres(geometry.Radius)
     for name in ("FirstParameter", "LastParameter"):
         if hasattr(geometry, name):
-            result[name[0].lower() + name[1:] + "Radians"] = normalize_decimal(str(getattr(geometry, name)))
+            result[name[0].lower() + name[1:] + "Radians"] = derived_decimal(
+                getattr(geometry, name), "angle"
+            )
     return result
 
 
-def _sketch_constraint(constraint: Any) -> dict[str, Any]:
-    result: dict[str, Any] = {"type": constraint.Type}
-    for name in ("First", "FirstPos", "Second", "SecondPos", "Third", "ThirdPos"):
-        value = getattr(constraint, name, None)
-        if isinstance(value, int) and value >= -1:
-            result[name[0].lower() + name[1:]] = value
+def _sketch_constraint(sketch: Any, index: int, constraint: Any) -> dict[str, Any]:
+    name = str(getattr(constraint, "Name", ""))
+    result: dict[str, Any] = {
+        "constraintId": name or f"ConstraintIndex:{index}",
+        "named": bool(name),
+        "type": constraint.Type,
+    }
+    references: list[dict[str, str]] = []
+    for geometry_name, position_name in (
+        ("First", "FirstPos"),
+        ("Second", "SecondPos"),
+        ("Third", "ThirdPos"),
+    ):
+        geometry_index = getattr(constraint, geometry_name, None)
+        if not isinstance(geometry_index, int) or geometry_index < 0:
+            continue
+        position = {1: "start", 2: "end", 3: "center"}.get(
+            getattr(constraint, position_name, None), "whole"
+        )
+        references.append(
+            {
+                "geometryId": f"GeometryId:{int(sketch.getGeometryId(geometry_index))}",
+                "position": position,
+            }
+        )
+    result["references"] = references
     value = getattr(constraint, "Value", None)
     if isinstance(value, (int, float)):
-        result["internalValue"] = normalize_decimal(str(value))
+        if constraint.Type in {"Angle", "AngleViaPoint", "SnellsLaw"}:
+            result["value"] = {
+                "dimension": "angle",
+                "siValue": derived_decimal(value, "angle"),
+            }
+        elif constraint.Type in {"Distance", "DistanceX", "DistanceY", "Radius", "Diameter"}:
+            result["value"] = {"dimension": "length", "siValue": millimetres_to_metres(value)}
+        else:
+            result["internalValue"] = derived_decimal(value, "dimensionless")
     return result
 
 

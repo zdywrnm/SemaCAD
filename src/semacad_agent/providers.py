@@ -1,17 +1,128 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import json
+from pathlib import Path
+import socket
+import ssl
 from typing import Any, Callable, Mapping, Sequence
 from urllib import error, request
 
 from semacad_core.errors import ErrorCode, SemaError
-from semacad_core.protocol import CandidatePlan, ProviderContext, SCHEMA_VERSION
+from semacad_core.protocol import (
+    CandidatePlan,
+    ProviderContext,
+    SCHEMA_VERSION,
+    SUPPORTED_OPERATION_KINDS,
+)
+from semacad_core.recipes import RECIPE_NAMES, expand_recipe, recipe_tool
 
 
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
-DEFAULT_MODEL = "deepseek-v4-pro"
+DEFAULT_MODEL = "deepseek-v4-flash"
 MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+OPERATION_SEMANTIC_RULES: Mapping[str, tuple[str, ...]] = {
+    "create_body": (
+        "For a new document, create_body must be the first operation and nameHint must equal targetBody.",
+    ),
+    "create_sketch": (
+        "A standard-plane sketch uses supportPlane XY_Plane, XZ_Plane, or YZ_Plane and mapMode FlatFace.",
+    ),
+    "add_sketch_geometry": (
+        "A rectangle with geometryId R expands to R.edge0, R.edge1, R.edge2, and R.edge3 for constraints.",
+        "A closed polyline with geometryId P expands to P.edge0 through P.edgeN in point order.",
+    ),
+    "add_sketch_constraints": (
+        "Every constraintId must be unique and stable; references use the aliases created by add_sketch_geometry.",
+        "The final Agent-edited sketch must be fully constrained, including position and dimensions.",
+    ),
+    "create_pad": (
+        "sketch must name the fully constrained profile created earlier in the same targetBody.",
+    ),
+}
+
+
+def _open_with_native_trust(http_request: request.Request, *, timeout: float):
+    # The locked FreeCAD Python runtime bundles pip's truststore 0.10.4. Its
+    # macOS backend validates with Security.framework, so user/admin managed
+    # roots work without disabling verification or exporting Keychain data.
+    try:
+        from truststore import SSLContext
+    except ImportError:
+        from pip._vendor.truststore import SSLContext
+
+    context = SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    return request.urlopen(http_request, timeout=timeout, context=context)
+
+
+@lru_cache(maxsize=1)
+def _protocol_schema() -> Mapping[str, Any]:
+    source = Path(__file__).resolve()
+    for parent in source.parents:
+        candidates = (
+            parent / "schemas" / "semacad.protocol.v1.schema.json",
+            parent / "share" / "semaCAD" / "schemas" / "semacad.protocol.v1.schema.json",
+        )
+        for candidate in candidates:
+            if candidate.is_file():
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+                if raw.get("$id") != "https://semacad.local/schemas/semacad.protocol.v1.schema.json":
+                    raise RuntimeError("unexpected semaCAD protocol schema identity")
+                return raw
+    raise RuntimeError("versioned semaCAD protocol schema is missing")
+
+
+@lru_cache(maxsize=None)
+def operation_contract(kind: str) -> Mapping[str, Any]:
+    if kind not in SUPPORTED_OPERATION_KINDS:
+        raise SemaError(ErrorCode.UNSUPPORTED_OPERATION, f"unsupported operation schema: {kind}")
+    schema = _protocol_schema()
+    definitions = schema["$defs"]
+    operation = definitions["Operation"]
+    arguments_schema: Mapping[str, Any] | None = None
+    for condition in operation["allOf"]:
+        if condition["if"]["properties"]["kind"].get("const") == kind:
+            arguments_schema = condition["then"]["properties"]["arguments"]
+            break
+    if arguments_schema is None:
+        raise RuntimeError(f"operation schema is missing for {kind}")
+
+    referenced: dict[str, Any] = {}
+
+    def collect(value: Any) -> None:
+        if isinstance(value, Mapping):
+            reference = value.get("$ref")
+            if isinstance(reference, str) and reference.startswith("#/$defs/"):
+                name = reference.removeprefix("#/$defs/")
+                if name not in referenced:
+                    referenced[name] = definitions[name]
+                    collect(definitions[name])
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+
+    collect(arguments_schema)
+    return {
+        "kind": kind,
+        "operationEnvelope": {
+            "required": ["kind", "targetBody", "arguments", "readRefs", "writeNames"],
+            "additionalProperties": False,
+        },
+        "argumentsSchema": arguments_schema,
+        "$defs": referenced,
+        "rules": [
+            "Use SI decimal strings in Quantity.siValue; never emit JSON floats for dimensions.",
+            "Use readRefs=[] when no disclosed SemaRef is required.",
+            "writeNames must include every object created or modified by the operation.",
+            "Every Agent-edited sketch must be fully constrained.",
+            *OPERATION_SEMANTIC_RULES.get(kind, ()),
+        ],
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,7 +133,9 @@ class ProviderReply:
     continuation_messages: tuple[Mapping[str, Any], ...] = ()
 
 
-def candidate_plan_tool() -> dict[str, Any]:
+def candidate_plan_tool(
+    allowed_kinds: Sequence[str] = tuple(sorted(SUPPORTED_OPERATION_KINDS)),
+) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -49,9 +162,16 @@ def candidate_plan_tool() -> dict[str, Any]:
                         "type": "array",
                         "items": {
                             "type": "object",
-                            "required": ["kind", "targetBody", "arguments"],
+                            "additionalProperties": False,
+                            "required": [
+                                "kind",
+                                "targetBody",
+                                "arguments",
+                                "readRefs",
+                                "writeNames",
+                            ],
                             "properties": {
-                                "kind": {"type": "string"},
+                                "kind": {"enum": sorted(allowed_kinds)},
                                 "targetBody": {"type": "string"},
                                 "arguments": {"type": "object"},
                                 "readRefs": {"type": "array", "items": {"type": "object"}},
@@ -71,8 +191,73 @@ def readonly_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "function": {
-                "name": "inspect_disclosed_object",
+                "name": "get_operation_schema",
+                "description": (
+                    "Read the exact versioned arguments contract for one disclosed L2 operation. "
+                    "Call before proposing that operation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["kind"],
+                    "properties": {"kind": {"enum": sorted(SUPPORTED_OPERATION_KINDS)}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_document",
+                "description": "Read identity-only summary of the disclosed document context.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_object",
                 "description": "Read one object already present in ProviderContext by exact Name.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["name"],
+                    "properties": {"name": {"type": "string"}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_selection",
+                "description": "Read only the stable references explicitly bound to this task.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_diagnostics",
+                "description": "Read diagnostics already disclosed for task objects.",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "inspect_sketch_constraints",
+                "description": "Read disclosed native constraints for one exact Sketch Name.",
                 "parameters": {
                     "type": "object",
                     "additionalProperties": False,
@@ -104,18 +289,116 @@ def _readonly_result(call: Mapping[str, Any], context: ProviderContext) -> dict[
         raise SemaError(ErrorCode.INVALID_SCHEMA, "malformed read-only tool call") from exc
     if not isinstance(arguments, dict):
         raise SemaError(ErrorCode.INVALID_SCHEMA, "read-only tool arguments must be an object")
+    capabilities = {item.split(":", 1)[-1] for item in context.capabilities}
     if name == "get_capabilities":
         if arguments:
             raise SemaError(ErrorCode.INVALID_SCHEMA, "get_capabilities rejects arguments")
         return {"capabilities": list(context.capabilities)}
-    if name == "inspect_disclosed_object":
+    if name == "get_operation_schema":
+        if set(arguments) != {"kind"} or not isinstance(arguments["kind"], str):
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "get_operation_schema requires exact kind")
+        kind = arguments["kind"]
+        if kind not in capabilities:
+            return {"status": "not_disclosed", "kind": kind}
+        return {"status": "ok", "contract": operation_contract(kind)}
+    if name == "inspect_document":
+        if arguments:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "inspect_document rejects arguments")
+        if name not in capabilities:
+            return {"status": "not_disclosed"}
+        return {
+            "status": "ok",
+            "documentInstanceId": context.document_instance_id,
+            "baseRevision": context.base_revision,
+            "disclosedObjectNames": [item.get("name") for item in context.objects],
+            "boundSelectionCount": len(context.bound_refs),
+        }
+    if name == "inspect_object":
         if set(arguments) != {"name"} or not isinstance(arguments["name"], str):
-            raise SemaError(ErrorCode.INVALID_SCHEMA, "inspect_disclosed_object requires exact name")
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "inspect_object requires exact name")
+        if name not in capabilities:
+            return {"status": "not_disclosed", "name": arguments["name"]}
         matches = [item for item in context.objects if item.get("name") == arguments["name"]]
         if len(matches) != 1:
             return {"status": "not_disclosed", "name": arguments["name"]}
         return {"status": "ok", "object": dict(matches[0])}
+    if name == "inspect_selection":
+        if arguments:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "inspect_selection rejects arguments")
+        if name not in capabilities:
+            return {"status": "not_disclosed"}
+        return {
+            "status": "ok",
+            "boundRefs": [item.to_dict() for item in context.bound_refs],
+        }
+    if name == "get_diagnostics":
+        if arguments:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "get_diagnostics rejects arguments")
+        if name not in capabilities:
+            return {"status": "not_disclosed"}
+        diagnostics = [
+            {"objectName": item.get("name"), "diagnostic": diagnostic}
+            for item in context.objects
+            for diagnostic in item.get("diagnostics", [])
+            if isinstance(diagnostic, str)
+        ]
+        return {"status": "ok", "diagnostics": diagnostics}
+    if name == "inspect_sketch_constraints":
+        if set(arguments) != {"name"} or not isinstance(arguments["name"], str):
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "inspect_sketch_constraints requires exact name",
+            )
+        if name not in capabilities:
+            return {"status": "not_disclosed", "name": arguments["name"]}
+        matches = [
+            item
+            for item in context.objects
+            if item.get("name") == arguments["name"]
+            and item.get("typeId") == "Sketcher::SketchObject"
+        ]
+        if len(matches) != 1:
+            return {"status": "not_disclosed", "name": arguments["name"]}
+        properties = matches[0].get("properties", {})
+        if not isinstance(properties, dict) or "Constraints" not in properties:
+            return {"status": "not_disclosed", "name": arguments["name"]}
+        return {
+            "status": "ok",
+            "name": arguments["name"],
+            "fullyConstrained": properties.get("FullyConstrained"),
+            "constraints": properties["Constraints"],
+        }
     raise SemaError(ErrorCode.UNSUPPORTED_OPERATION, f"unsupported model tool: {name}")
+
+
+def _disclosed_contracts_from_messages(
+    messages: Sequence[Mapping[str, Any]],
+) -> set[str]:
+    disclosed: set[str] = set()
+    for message in messages:
+        if message.get("role") != "tool" or not isinstance(message.get("content"), str):
+            continue
+        try:
+            result = json.loads(message["content"])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(result, dict):
+            continue
+        contract = result.get("contract")
+        if (
+            result.get("status") == "ok"
+            and isinstance(contract, dict)
+            and isinstance(contract.get("kind"), str)
+        ):
+            disclosed.add(contract["kind"])
+        contracts = result.get("operationContracts")
+        if result.get("status") == "revision_required" and isinstance(contracts, dict):
+            disclosed.update(
+                kind
+                for kind, value in contracts.items()
+                if kind in SUPPORTED_OPERATION_KINDS and isinstance(value, dict)
+            )
+    return disclosed
 
 
 class DeepSeekProvider:
@@ -125,14 +408,14 @@ class DeepSeekProvider:
         endpoint: str = DEEPSEEK_ENDPOINT,
         model: str = DEFAULT_MODEL,
         timeout_seconds: float = 45.0,
-        opener: Callable[..., Any] = request.urlopen,
+        opener: Callable[..., Any] | None = None,
     ) -> None:
         if endpoint != DEEPSEEK_ENDPOINT:
             raise ValueError("DeepSeek production adapter uses the verified HTTPS endpoint only")
         self.endpoint = endpoint
         self.model = model
         self.timeout_seconds = timeout_seconds
-        self.opener = opener
+        self.opener = opener or _open_with_native_trust
 
     def plan(
         self,
@@ -152,7 +435,11 @@ class DeepSeekProvider:
                 "the supplied capabilities. The local Harness validates and simulates all "
                 "operations. Confirmation, file access, save, export, shell, network and "
                 "commit are unavailable to you. You may call read-only context tools, then "
-                "must call propose_candidate_plan exactly once."
+                "must call exactly one terminal planning tool. Use propose_candidate_plan for "
+                "L2 operations, or one disclosed L3 recipe tool for its maintained combination."
+                " Before proposing an L2 operation, call get_operation_schema for its exact "
+                "versioned contract. If the Harness returns revision_required, revise the plan "
+                "using the supplied contracts; never repeat the rejected payload."
             ),
         }
         user_message = {
@@ -165,13 +452,41 @@ class DeepSeekProvider:
         }
         prior_messages = [dict(item) for item in messages]
         conversation = [system_message, *prior_messages, user_message]
-        tools = [*readonly_tools(), candidate_plan_tool()]
+        disclosed_l2 = sorted(
+            {
+                item.split(":", 1)[-1]
+                for item in context.capabilities
+                if item.split(":", 1)[-1] in SUPPORTED_OPERATION_KINDS
+            }
+        )
+        disclosed_recipes = sorted(
+            {
+                item.split(":", 1)[-1]
+                for item in context.capabilities
+                if item.split(":", 1)[-1] in RECIPE_NAMES
+            }
+        )
+        tools = [
+            *readonly_tools(),
+            candidate_plan_tool(disclosed_l2),
+            *(recipe_tool(name) for name in disclosed_recipes),
+        ]
+        force_candidate_plan = False
+        disclosed_contracts = _disclosed_contracts_from_messages(prior_messages)
+        plan_revisions = 0
         for _ in range(6):
             payload: dict[str, Any] = {
                 "model": self.model,
                 "messages": conversation,
                 "tools": tools,
-                "tool_choice": "auto",
+                "tool_choice": (
+                    {
+                        "type": "function",
+                        "function": {"name": "propose_candidate_plan"},
+                    }
+                    if force_candidate_plan
+                    else "auto"
+                ),
                 "stream": False,
             }
             if thinking:
@@ -196,15 +511,36 @@ class DeepSeekProvider:
                     raw = json.loads(response_bytes.decode("utf-8"))
             except error.HTTPError as exc:
                 raise SemaError(ErrorCode.PROVIDER_ERROR, f"DeepSeek HTTP {exc.code}") from exc
-            except (error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except error.URLError as exc:
+                reason = exc.reason
+                if isinstance(reason, ssl.SSLCertVerificationError):
+                    message = "DeepSeek TLS certificate verification failed"
+                elif isinstance(reason, (TimeoutError, socket.timeout)):
+                    message = "DeepSeek request timed out"
+                elif isinstance(reason, socket.gaierror):
+                    message = "DeepSeek DNS lookup failed"
+                else:
+                    message = "DeepSeek connection failed"
+                raise SemaError(ErrorCode.PROVIDER_ERROR, message) from exc
+            except (TimeoutError, socket.timeout) as exc:
+                raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek request timed out") from exc
+            except json.JSONDecodeError as exc:
                 raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek request failed") from exc
             try:
                 message = raw["choices"][0]["message"]
-                calls = message["tool_calls"]
-                if not isinstance(calls, list) or not calls:
+                if not isinstance(message, dict):
                     raise TypeError
             except (KeyError, IndexError, TypeError) as exc:
-                raise SemaError(ErrorCode.INVALID_SCHEMA, "DeepSeek did not return tool calls") from exc
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "DeepSeek response message is invalid") from exc
+            calls = message.get("tool_calls")
+            if calls is None or calls == []:
+                # Provider prose is never interpreted as an executable plan.
+                # Retry against the same disclosed context with the one
+                # schema-constrained terminal tool forced.
+                force_candidate_plan = True
+                continue
+            if not isinstance(calls, list):
+                raise SemaError(ErrorCode.INVALID_SCHEMA, "DeepSeek tool_calls must be an array")
             assistant = {
                 "role": "assistant",
                 "content": message.get("content"),
@@ -212,7 +548,9 @@ class DeepSeekProvider:
                 "tool_calls": calls,
             }
             conversation.append(assistant)
+            force_candidate_plan = False
             plan: CandidatePlan | None = None
+            terminal_call_count = 0
             for call in calls:
                 try:
                     tool_name = call["function"]["name"]
@@ -220,16 +558,73 @@ class DeepSeekProvider:
                 except (KeyError, TypeError) as exc:
                     raise SemaError(ErrorCode.INVALID_SCHEMA, "malformed DeepSeek tool call") from exc
                 if tool_name == "propose_candidate_plan":
+                    terminal_call_count += 1
+                    if terminal_call_count > 1:
+                        raise SemaError(
+                            ErrorCode.INVALID_SCHEMA,
+                            "DeepSeek returned more than one terminal planning call",
+                        )
                     try:
-                        plan = CandidatePlan.from_dict(json.loads(call["function"]["arguments"]))
+                        candidate = CandidatePlan.from_dict(
+                            json.loads(call["function"]["arguments"])
+                        )
                     except (KeyError, TypeError, json.JSONDecodeError) as exc:
                         raise SemaError(ErrorCode.INVALID_SCHEMA, "invalid CandidatePlan tool arguments") from exc
+                    missing_contracts = sorted(
+                        {item.kind for item in candidate.proposed_operations}
+                        .difference(disclosed_contracts)
+                    )
+                    if missing_contracts:
+                        plan_revisions += 1
+                        if plan_revisions > 3:
+                            raise SemaError(
+                                ErrorCode.PROVIDER_ERROR,
+                                "DeepSeek exceeded CandidatePlan revision limit",
+                            )
+                        supplied = {
+                            kind: operation_contract(kind) for kind in missing_contracts
+                        }
+                        disclosed_contracts.update(missing_contracts)
+                        result = {
+                            "status": "revision_required",
+                            "diagnostic": "CandidatePlan used operation contracts not yet inspected",
+                            "operationContracts": supplied,
+                        }
+                    else:
+                        plan = candidate
+                        result = {
+                            "status": "received_by_local_harness",
+                            "candidatePlan": plan.to_dict(),
+                        }
+                elif tool_name in disclosed_recipes:
+                    terminal_call_count += 1
+                    if terminal_call_count > 1:
+                        raise SemaError(
+                            ErrorCode.INVALID_SCHEMA,
+                            "DeepSeek returned more than one terminal planning call",
+                        )
+                    try:
+                        plan = expand_recipe(
+                            tool_name,
+                            json.loads(call["function"]["arguments"]),
+                        )
+                    except (KeyError, TypeError, json.JSONDecodeError) as exc:
+                        raise SemaError(
+                            ErrorCode.INVALID_SCHEMA,
+                            "invalid L3 recipe tool arguments",
+                        ) from exc
                     result = {
                         "status": "received_by_local_harness",
+                        "recipe": tool_name,
                         "candidatePlan": plan.to_dict(),
                     }
                 else:
                     result = _readonly_result(call, context)
+                    if (
+                        tool_name == "get_operation_schema"
+                        and result.get("status") == "ok"
+                    ):
+                        disclosed_contracts.add(str(result["contract"]["kind"]))
                 conversation.append(
                     {
                         "role": "tool",

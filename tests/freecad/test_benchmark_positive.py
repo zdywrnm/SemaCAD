@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import difflib
 import os
 from pathlib import Path
 import statistics
@@ -14,13 +15,31 @@ import FreeCAD as App
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
+sys.path.insert(0, str(REPO_ROOT / "tests" / "freecad"))
 
-from semacad_core.operations import compile_manifest
+from semacad_core.operations import build_base_state, compile_manifest
 from semacad_core.canonical import normalize_quantity
 from semacad_core.protocol import CandidatePlan, Operation
 from semacad_freecad.adapter import FreeCADDocumentAdapter
 from semacad_freecad.snapshot import build_snapshot
 from semacad_freecad.worker_runner import ShadowWorkerRunner
+
+os.environ["SEMACAD_IMPORT_FIXTURE_LIBRARY"] = "1"
+from test_l2_capabilities import (
+    base_pad,
+    chamfer_case,
+    circle_sketch,
+    datum_plane_case,
+    fillet_case,
+    hole_pattern_case,
+    linear_pattern_case,
+    mirror_case,
+    object_ref,
+    pocket_case,
+    rectangle_sketch,
+    revolve_case,
+)
+os.environ.pop("SEMACAD_IMPORT_FIXTURE_LIBRARY", None)
 
 
 def quantity(value: str, dimension: str = "length") -> dict[str, str]:
@@ -177,6 +196,15 @@ def circle_pad_operations(radius: str, length: str) -> tuple[Operation, ...]:
 
 
 def worker() -> ShadowWorkerRunner:
+    if os.environ.get("SEMACAD_BENCHMARK_INLINE_SHADOW") == "1":
+        from semacad_freecad.shadow import simulate
+
+        class InlineRunner:
+            @staticmethod
+            def simulate(base_path, manifest, output_root):
+                return simulate(base_path, manifest, output_root)
+
+        return InlineRunner()
     release_worker = os.environ.get("SEMACAD_SHADOW_EXECUTABLE")
     release_module_root = os.environ.get("SEMACAD_SHADOW_MODULE_ROOT")
     return ShadowWorkerRunner(
@@ -197,7 +225,53 @@ def replay_three_times(runner, base_path, manifest, case_root, runs):
         fingerprints.append(preview.preview_result_fingerprint)
         assert preview.preview_artifact and Path(preview.preview_artifact).is_file()
     assert len(set(fingerprints)) == 1, "repeated Shadow runs produced different fingerprints"
-    return durations
+    return durations, fingerprints[0]
+
+
+def validate_stock_result(result_path: Path) -> None:
+    reopened = App.openDocument(str(result_path))
+    try:
+        reopened.recompute()
+        body = reopened.getObject("Body")
+        assert body is not None and body.Tip is not None
+        assert body.Tip in body.Group
+        assert body.Tip.Shape.isValid()
+        assert len(body.Tip.Shape.Solids) == 1
+        assert all(not obj.TypeId.startswith("Sema") for obj in reopened.Objects)
+    finally:
+        App.closeDocument(reopened.Name)
+
+
+def apply_formally(adapter, manifest, expected_fingerprint: str, result_path: Path) -> None:
+    adapter.begin_transaction(manifest.operation_id)
+    adapter.apply_manifest(manifest)
+    report = adapter.validate_result(manifest)
+    assert report.valid, report.diagnostics
+    assert report.result_fingerprint == expected_fingerprint
+    adapter.commit_transaction()
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.doc.saveCopy(str(result_path))
+
+
+def assert_saved_base_matches(snapshot, manifest, base_path: Path) -> None:
+    saved = App.openDocument(str(base_path))
+    try:
+        reopened = build_snapshot(
+            saved,
+            document_instance_id=manifest.document_instance_id,
+            base_revision=manifest.base_revision,
+        )
+        expected = build_base_state(snapshot, manifest.operations, manifest.read_set)
+        actual = build_base_state(reopened, manifest.operations, manifest.read_set)
+        if expected != actual:
+            before = json.dumps(expected, ensure_ascii=False, indent=2, sort_keys=True).splitlines()
+            after = json.dumps(actual, ensure_ascii=False, indent=2, sort_keys=True).splitlines()
+            difference = "\n".join(
+                difflib.unified_diff(before, after, fromfile="live", tofile="saveCopy")
+            )
+            raise AssertionError(f"saveCopy canonical base mismatch:\n{difference}")
+    finally:
+        App.closeDocument(saved.Name)
 
 
 def new_part_case(case_id, operations, root, runner, runs):
@@ -212,12 +286,24 @@ def new_part_case(case_id, operations, root, runner, runs):
         base_path = root / case_id / "base.FCStd"
         base_path.parent.mkdir(parents=True)
         doc.saveCopy(str(base_path))
-        return replay_three_times(runner, base_path, manifest, root / case_id, runs)
+        durations, fingerprint = replay_three_times(
+            runner, base_path, manifest, root / case_id, runs
+        )
+        adapter = FreeCADDocumentAdapter(
+            doc,
+            document_instance_id=document_id,
+            base_revision=0,
+            checkpoint_root=root / case_id / "formal-checkpoints",
+        )
+        result_path = root / case_id / "result.FCStd"
+        apply_formally(adapter, manifest, fingerprint, result_path)
     finally:
         App.closeDocument(doc.Name)
+    validate_stock_result(result_path)
+    return durations
 
 
-def existing_part_case(case_id, new_length, root, runner, runs):
+def existing_part_case(case_id, fixture_operations, modify_operations, root, runner, runs):
     doc = App.newDocument(f"Benchmark{case_id.replace('-', '')}")
     try:
         document_id = f"benchmark-{case_id}"
@@ -227,7 +313,7 @@ def existing_part_case(case_id, new_length, root, runner, runs):
             CandidatePlan(
                 task_id=f"{case_id}-fixture",
                 summary="生成既有 FCStd 基态",
-                proposed_operations=rectangle_pad_operations("0.04", "0.02", "0.01"),
+                proposed_operations=fixture_operations,
             ),
         )
         adapter = FreeCADDocumentAdapter(
@@ -243,28 +329,27 @@ def existing_part_case(case_id, new_length, root, runner, runs):
         adapter.commit_transaction()
         adapter.mark_dirty()
         snapshot = adapter.snapshot()
+        operations = modify_operations(snapshot) if callable(modify_operations) else modify_operations
         modify_manifest = compile_manifest(
             snapshot,
             CandidatePlan(
                 task_id=case_id,
-                summary="修改既有 FCStd 的 Pad 高度",
-                proposed_operations=(Operation(
-                    kind="set_parameter",
-                    target_body="Body",
-                    arguments={
-                        "object": "Pad",
-                        "property": "Length",
-                        "value": quantity(new_length),
-                    },
-                    write_names=("Pad",),
-                ),),
+                summary="修改既有 FCStd 参数化零件",
+                proposed_operations=tuple(operations),
             ),
         )
         base_path = root / case_id / "base.FCStd"
         doc.saveCopy(str(base_path))
-        return replay_three_times(runner, base_path, modify_manifest, root / case_id, runs)
+        assert_saved_base_matches(snapshot, modify_manifest, base_path)
+        durations, fingerprint = replay_three_times(
+            runner, base_path, modify_manifest, root / case_id, runs
+        )
+        result_path = root / case_id / "result.FCStd"
+        apply_formally(adapter, modify_manifest, fingerprint, result_path)
     finally:
         App.closeDocument(doc.Name)
+    validate_stock_result(result_path)
+    return durations
 
 
 def percentile(values, percent):
@@ -273,8 +358,248 @@ def percentile(values, percent):
     return ordered[index]
 
 
+def set_parameter(object_name: str, property_name: str, value) -> Operation:
+    return Operation(
+        kind="set_parameter",
+        target_body="Body",
+        arguments={"object": object_name, "property": property_name, "value": value},
+        write_names=(object_name,),
+    )
+
+
+def edit_constraint(sketch: str, constraint_id: str, geometry_id: str, value) -> Operation:
+    return Operation(
+        kind="edit_sketch",
+        target_body="Body",
+        arguments={
+            "sketch": sketch,
+            "constraintEdits": [{
+                "operation": "replace",
+                "constraintId": constraint_id,
+                "constraint": {
+                    "kind": "distance" if constraint_id.endswith("Width") else "radius",
+                    "constraintId": constraint_id,
+                    "references": [geometry_ref(geometry_id)],
+                    "value": value,
+                },
+            }],
+        },
+        write_names=(sketch,),
+    )
+
+
+def dimensioned_hole_case(document_id: str) -> tuple[Operation, ...]:
+    support = object_ref(document_id, "Pad", "Face6")
+    return (
+        *base_pad(document_id),
+        *circle_sketch(
+            sketch="HoleSketch",
+            support=support,
+            center_x="0",
+            center_y="0",
+            radius="0.003",
+            prefix="Hole",
+        ),
+        Operation(
+            kind="create_hole",
+            target_body="Body",
+            arguments={
+                "nameHint": "Hole",
+                "label": "定深孔",
+                "sketch": "HoleSketch",
+                "diameter": quantity("0.006"),
+                "depth": quantity("0.007"),
+                "cutType": "Dimension",
+            },
+            write_names=("Hole",),
+        ),
+    )
+
+
+def flange_hole_pattern_case(document_id: str) -> tuple[Operation, ...]:
+    return (
+        *circle_pad_operations("0.04", "0.01"),
+        *circle_sketch(
+            sketch="BoltSketch",
+            support=object_ref(document_id, "Pad", "Face3"),
+            center_x="0.025",
+            center_y="0",
+            radius="0.003",
+            prefix="Bolt",
+        ),
+        Operation(
+            kind="create_hole",
+            target_body="Body",
+            arguments={
+                "nameHint": "Hole",
+                "label": "法兰螺栓孔",
+                "sketch": "BoltSketch",
+                "diameter": quantity("0.006"),
+                "depth": quantity("0.01"),
+                "cutType": "ThroughAll",
+            },
+            write_names=("Hole",),
+        ),
+        Operation(
+            kind="create_polar_pattern",
+            target_body="Body",
+            arguments={
+                "nameHint": "PolarPattern",
+                "label": "法兰孔阵列",
+                "features": ["Hole"],
+                "axis": "Z_Axis",
+                "occurrences": 6,
+                "angle": quantity("6.283185307179586", "angle"),
+            },
+            write_names=("PolarPattern",),
+        ),
+    )
+
+
+def fin_pattern_case(document_id: str) -> tuple[Operation, ...]:
+    return (
+        *base_pad(document_id, width="0.08", height="0.04"),
+        *rectangle_sketch(
+            sketch="FinSketch",
+            support=object_ref(document_id, "Pad", "Face6"),
+            width="0.01",
+            height="0.03",
+            origin_x="-0.03",
+            origin_y="-0.015",
+            prefix="Fin",
+        ),
+        Operation(
+            kind="create_pad",
+            target_body="Body",
+            arguments={
+                "nameHint": "Fin",
+                "label": "散热鳍片",
+                "sketch": "FinSketch",
+                "length": quantity("0.008"),
+                "reversed": False,
+                "midplane": False,
+            },
+            write_names=("Fin",),
+        ),
+        Operation(
+            kind="create_linear_pattern",
+            target_body="Body",
+            arguments={
+                "nameHint": "LinearPattern",
+                "label": "鳍片阵列",
+                "features": ["Fin"],
+                "direction": "X_Axis",
+                "occurrences": 3,
+                "spacing": quantity("0.03"),
+            },
+            write_names=("LinearPattern",),
+        ),
+    )
+
+
+def tail_after_base(operations: tuple[Operation, ...], document_id: str, **base_kwargs) -> tuple[Operation, ...]:
+    return operations[len(base_pad(document_id, **base_kwargs)):]
+
+
+def new_cases() -> tuple[tuple[str, tuple[Operation, ...]], ...]:
+    return (
+        ("new-01", rectangle_pad_operations("0.04", "0.02", "0.01")),
+        ("new-02", circle_pad_operations("0.015", "0.02")),
+        ("new-03", pocket_case("benchmark-new-03")),
+        ("new-04", flange_hole_pattern_case("benchmark-new-04")),
+        ("new-05", revolve_case()),
+        ("new-06", datum_plane_case("benchmark-new-06")),
+        ("new-07", mirror_case("benchmark-new-07")),
+        ("new-08", fin_pattern_case("benchmark-new-08")),
+        ("new-09", chamfer_case("benchmark-new-09")),
+        ("new-10", fillet_case("benchmark-new-10")),
+    )
+
+
+def existing_cases() -> tuple[tuple[str, tuple[Operation, ...], tuple[Operation, ...]], ...]:
+    cases: list[tuple[str, tuple[Operation, ...], tuple[Operation, ...]]] = []
+
+    def add(case_id: str, fixture: tuple[Operation, ...], *operations: Operation) -> None:
+        cases.append((case_id, fixture, tuple(operations)))
+
+    add("existing-01", base_pad("benchmark-existing-01"), set_parameter("Pad", "Length", quantity("0.018")))
+    add("existing-02", pocket_case("benchmark-existing-02"), set_parameter("Pocket", "Length", quantity("0.007")))
+    add("existing-03", dimensioned_hole_case("benchmark-existing-03"), set_parameter("Hole", "Diameter", quantity("0.008")))
+    add("existing-04", dimensioned_hole_case("benchmark-existing-04"), set_parameter("Hole", "Depth", quantity("0.009")))
+    add("existing-05", fillet_case("benchmark-existing-05"), set_parameter("Fillet", "Radius", quantity("0.003")))
+    add("existing-06", chamfer_case("benchmark-existing-06"), set_parameter("Chamfer", "Size", quantity("0.003")))
+    add("existing-07", linear_pattern_case("benchmark-existing-07"), set_parameter("LinearPattern", "Occurrences", 4))
+    add("existing-08", linear_pattern_case("benchmark-existing-08"), set_parameter("LinearPattern", "Length", quantity("0.06")))
+    add("existing-09", hole_pattern_case("benchmark-existing-09"), set_parameter("PolarPattern", "Occurrences", 6))
+    add("existing-10", revolve_case(), set_parameter("Revolution", "Angle", quantity("3.141592653589793", "angle")))
+    add("existing-11", base_pad("benchmark-existing-11"), set_parameter("Pad", "Reversed", True))
+
+    document_id = "benchmark-existing-12"
+    add(
+        "existing-12",
+        base_pad(document_id),
+        *tail_after_base(pocket_case(document_id), document_id),
+    )
+    document_id = "benchmark-existing-13"
+    add(
+        "existing-13",
+        base_pad(document_id, width="0.08", height="0.08"),
+        *tail_after_base(hole_pattern_case(document_id), document_id, width="0.08", height="0.08"),
+    )
+    document_id = "benchmark-existing-14"
+    add(
+        "existing-14",
+        base_pad(document_id),
+        *tail_after_base(mirror_case(document_id), document_id),
+    )
+    add(
+        "existing-15",
+        base_pad("benchmark-existing-15"),
+        Operation(
+            kind="set_expression",
+            target_body="Body",
+            arguments={"object": "Pad", "property": "Length", "expression": "20 mm"},
+            write_names=("Pad",),
+        ),
+    )
+    add(
+        "existing-16",
+        fillet_case("benchmark-existing-16"),
+        Operation(
+            kind="delete_leaf_feature",
+            target_body="Body",
+            arguments={"object": "Fillet"},
+            write_names=("Fillet",),
+        ),
+    )
+    document_id = "benchmark-existing-17"
+    add(
+        "existing-17",
+        base_pad(document_id),
+        *tail_after_base(datum_plane_case(document_id), document_id),
+    )
+    add(
+        "existing-18",
+        base_pad("benchmark-existing-18"),
+        edit_constraint("BaseSketch", "BaseWidth", "GeometryId:1", quantity("0.07")),
+    )
+    add(
+        "existing-19",
+        circle_pad_operations("0.015", "0.02"),
+        edit_constraint("Sketch", "radius", "GeometryId:1", quantity("0.018")),
+    )
+    add(
+        "existing-20",
+        base_pad("benchmark-existing-20"),
+        set_parameter("Pad", "Label", "改名后的基础凸台"),
+        set_parameter("Pad", "Length", quantity("0.016")),
+    )
+    return tuple(cases)
+
+
 def main() -> None:
     runs = int(os.environ.get("SEMACAD_BENCHMARK_RUNS", "3"))
+    selected_case = os.environ.get("SEMACAD_BENCHMARK_CASE")
     if runs < 1:
         raise ValueError("SEMACAD_BENCHMARK_RUNS must be positive")
     runner = worker()
@@ -282,34 +607,29 @@ def main() -> None:
     results = []
     with tempfile.TemporaryDirectory(prefix="semacad-positive-benchmark-") as directory:
         root = Path(directory)
-        rectangle_cases = [
-            ("smoke-new-01", "0.04", "0.02", "0.01"),
-            ("smoke-new-02", "0.06", "0.03", "0.012"),
-            ("smoke-new-03", "0.025", "0.025", "0.008"),
-            ("smoke-new-04", "0.08", "0.015", "0.006"),
-            ("smoke-new-05", "0.05", "0.04", "0.02"),
-            ("smoke-new-06", "0.03", "0.018", "0.014"),
-        ]
-        circle_cases = [
-            ("smoke-new-07", "0.01", "0.02"),
-            ("smoke-new-08", "0.015", "0.008"),
-            ("smoke-new-09", "0.022", "0.012"),
-            ("smoke-new-10", "0.0075", "0.03"),
-        ]
-        for case_id, width, height, length in rectangle_cases:
-            durations = new_part_case(case_id, rectangle_pad_operations(width, height, length), root, runner, runs)
+        for case_id, operations in new_cases():
+            if selected_case and case_id != selected_case:
+                continue
+            print(f"BENCHMARK_CASE_START={case_id}", flush=True)
+            durations = new_part_case(case_id, operations, root, runner, runs)
             all_durations.extend(durations)
             results.append({"id": case_id, "runs": runs, "status": "passed"})
-        for case_id, radius, length in circle_cases:
-            durations = new_part_case(case_id, circle_pad_operations(radius, length), root, runner, runs)
+            print(f"BENCHMARK_CASE_OK={case_id}", flush=True)
+        for case_id, fixture_operations, modify_operations in existing_cases():
+            if selected_case and case_id != selected_case:
+                continue
+            print(f"BENCHMARK_CASE_START={case_id}", flush=True)
+            durations = existing_part_case(
+                case_id,
+                fixture_operations,
+                modify_operations,
+                root,
+                runner,
+                runs,
+            )
             all_durations.extend(durations)
             results.append({"id": case_id, "runs": runs, "status": "passed"})
-        for index in range(1, 21):
-            case_id = f"smoke-existing-{index:02d}"
-            new_length = f"0.{10 + index:03d}"
-            durations = existing_part_case(case_id, new_length, root, runner, runs)
-            all_durations.extend(durations)
-            results.append({"id": case_id, "runs": runs, "status": "passed"})
+            print(f"BENCHMARK_CASE_OK={case_id}", flush=True)
     summary = {
         "caseCount": len(results),
         "coldProcessP50Seconds": round(statistics.median(all_durations), 4),
@@ -319,8 +639,9 @@ def main() -> None:
         "schemaVersion": "semacad.benchmark-result.v1",
     }
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
-    assert len(results) == 30
-    assert len(all_durations) == 30 * runs
+    expected_cases = 1 if selected_case else 30
+    assert len(results) == expected_cases
+    assert len(all_durations) == expected_cases * runs
     print("SEMACAD_BENCHMARK_POSITIVE_OK")
 
 

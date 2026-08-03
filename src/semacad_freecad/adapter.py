@@ -150,13 +150,30 @@ class FreeCADDocumentAdapter:
             self.doc.abortTransaction()
             self._transaction_open = False
             self.doc.recompute()
+        self._executor = None
 
     def restore_checkpoint(self, checkpoint: Path) -> None:
         if not checkpoint.is_file():
             raise SemaError(ErrorCode.RECOVERY_REQUIRED, "checkpoint file is missing")
+        # FreeCAD 1.1.3 exposes Document.restore() without a filename argument;
+        # it restores transaction state and cannot load an FCStd checkpoint.
+        # mergeProject() imports a saved project into the existing Document,
+        # which is the identity-preserving recovery path after clearing it.
+        document_name = self.doc.Name
+        document_label = self.doc.Label
+        document_filename = self.doc.FileName
         self.doc.clearDocument()
-        self.doc.restore(str(checkpoint))
+        self.doc.mergeProject(str(checkpoint))
+        if self.doc.Name != document_name:
+            raise SemaError(
+                ErrorCode.RECOVERY_REQUIRED,
+                "checkpoint recovery changed the formal document identity",
+            )
+        self.doc.Label = document_label
+        if self.doc.FileName != document_filename:
+            self.doc.FileName = document_filename
         self.doc.recompute()
+        self._executor = None
 
     def mark_dirty(self) -> None:
         # FreeCAD object changes already leave the document dirty. Revision is

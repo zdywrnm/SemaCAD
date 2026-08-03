@@ -14,3 +14,9 @@ published with the corresponding semaCAD release.
 
 FreeCAD and its logo are marks of their respective owners. semaCAD uses its
 own application name, icon, and branding and is not endorsed by FreeCAD.
+
+DeepSeek HTTPS requests use truststore 0.10.4 vendored by the locked pip 25.3
+runtime to validate certificates through the native macOS Security framework.
+truststore is licensed under the MIT License; its license text is retained at
+Contents/Resources/lib/python3.11/site-packages/pip/_vendor/truststore/LICENSE.
+Corresponding source: https://github.com/sethmlarson/truststore/tree/0.10.4

@@ -54,7 +54,10 @@
   "providerExecutableLevels": ["L0", "L1"],
   "providerProposalOnlyLevels": ["L2", "L3"],
   "disabledCapabilities": {
-    "edit_sketch": "persistentGeometryAliases"
+    "measure_distance": "V1 ProviderContext does not expose arbitrary point coordinates",
+    "measure_radius": "V1 ProviderContext does not expose arbitrary edge curvature",
+    "measure_angle": "V1 ProviderContext does not expose arbitrary face normals",
+    "resolve_reference_candidates": "V1 requires local UI selection for ambiguous references"
   },
   "formalDocumentWriteAuthority": "DocumentGateway"
 }

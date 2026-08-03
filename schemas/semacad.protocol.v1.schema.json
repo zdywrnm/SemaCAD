@@ -28,6 +28,19 @@
         }
       }
     },
+    "ParameterValue": {
+      "oneOf": [
+        { "$ref": "#/$defs/Quantity" },
+        { "type": "boolean" },
+        { "type": "integer" },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      ]
+    },
     "SemaRef": {
       "type": "object",
       "additionalProperties": false,
@@ -356,7 +369,7 @@
       "properties": {
         "object": { "type": "string" },
         "property": { "type": "string" },
-        "value": { "$ref": "#/$defs/Quantity" }
+        "value": { "$ref": "#/$defs/ParameterValue" }
       }
     },
     "SetExpressionArgs": {

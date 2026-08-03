@@ -121,34 +121,53 @@ class SafeCommitCoordinator:
                 self._store.finish_operation(result)
                 return result
             except SemaError as error:
-                recovered = self._recover(manifest, pre_checkpoint, transaction_open)
-                result = CommitResult(
-                    status="blocked",
-                    operation_id=manifest.operation_id,
-                    manifest_hash=manifest.manifest_hash,
-                    pre_checkpoint=str(pre_checkpoint),
-                    error=error.to_dict(),
-                    recovered=recovered,
+                return self._finish_blocked(
+                    manifest, pre_checkpoint, transaction_open, error
                 )
-                self._store.finish_operation(result)
-                return result
             except Exception as error:
-                recovered = self._recover(manifest, pre_checkpoint, transaction_open)
                 sema_error = SemaError(
                     ErrorCode.TRANSACTION_FAILED,
                     "formal transaction failed",
                     {"exceptionType": type(error).__name__},
                 )
-                result = CommitResult(
-                    status="blocked",
-                    operation_id=manifest.operation_id,
-                    manifest_hash=manifest.manifest_hash,
-                    pre_checkpoint=str(pre_checkpoint),
-                    error=sema_error.to_dict(),
-                    recovered=recovered,
+                return self._finish_blocked(
+                    manifest, pre_checkpoint, transaction_open, sema_error
                 )
-                self._store.finish_operation(result)
-                return result
+
+    def _finish_blocked(
+        self,
+        manifest: OperationManifest,
+        checkpoint: Path,
+        transaction_open: bool,
+        error: SemaError,
+    ) -> CommitResult:
+        recovered = False
+        result_error = error
+        try:
+            recovered = self._recover(manifest, checkpoint, transaction_open)
+        except Exception as recovery_error:
+            details: dict[str, object] = {
+                "originalError": error.to_dict(),
+                "exceptionType": type(recovery_error).__name__,
+                "preCheckpoint": str(checkpoint),
+            }
+            if isinstance(recovery_error, SemaError):
+                details["recoveryError"] = recovery_error.to_dict()
+            result_error = SemaError(
+                ErrorCode.RECOVERY_REQUIRED,
+                "automatic recovery could not verify the pre-commit state",
+                details,
+            )
+        result = CommitResult(
+            status="blocked",
+            operation_id=manifest.operation_id,
+            manifest_hash=manifest.manifest_hash,
+            pre_checkpoint=str(checkpoint),
+            error=result_error.to_dict(),
+            recovered=recovered,
+        )
+        self._store.finish_operation(result)
+        return result
 
     def _recover(self, manifest: OperationManifest, checkpoint: Path, transaction_open: bool) -> bool:
         if transaction_open:
@@ -162,6 +181,13 @@ class SafeCommitCoordinator:
         except Exception:
             pass
         self._adapter.restore_checkpoint(checkpoint)
+        actual = self._adapter.base_fingerprint(manifest)
+        if actual != manifest.base_fingerprint:
+            raise SemaError(
+                ErrorCode.RECOVERY_REQUIRED,
+                "checkpoint recovery did not reproduce the pre-commit state",
+                {"expected": manifest.base_fingerprint, "actual": actual},
+            )
         return True
 
     @staticmethod

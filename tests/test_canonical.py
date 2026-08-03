@@ -4,6 +4,7 @@ import unittest
 
 from semacad_core.canonical import canonical_bytes, canonical_hash, normalize_quantity
 from semacad_core.errors import ErrorCode, SemaError
+from semacad_freecad.units import millimetres_to_metres
 
 
 class CanonicalTests(unittest.TestCase):
@@ -23,6 +24,13 @@ class CanonicalTests(unittest.TestCase):
             normalize_quantity("0.0100", "length"),
             {"dimension": "length", "siValue": "0.01"},
         )
+
+    def test_freecad_derived_geometry_noise_is_quantized_in_si(self) -> None:
+        self.assertEqual(
+            millimetres_to_metres(10.000000000000007),
+            millimetres_to_metres(10.000000000000005),
+        )
+        self.assertEqual(millimetres_to_metres(10.000000000000007), "0.01")
 
 
 if __name__ == "__main__":

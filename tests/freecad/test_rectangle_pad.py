@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import tempfile
 import os
 import sys
@@ -187,6 +188,47 @@ def main() -> None:
     modify_token = approval.mint(modify_manifest, modify_preview)
     modify_result = coordinator.commit(modify_manifest, modify_preview, modify_token)
     assert modify_result.status == "committed", modify_result
+    assert abs(doc.getObject("Pad").Length.Value - 20.0) < 1e-9
+    assert abs(doc.getObject("Pad").Shape.Volume - 16000.0) < 1e-6
+
+    # A real FreeCAD formal replay whose result fingerprint does not match the
+    # approved Shadow result must abort without leaving a half-applied feature.
+    rollback_snapshot = adapter.snapshot()
+    rollback_manifest = compile_manifest(
+        rollback_snapshot,
+        CandidatePlan(
+            task_id="rollback-on-shadow-mismatch",
+            summary="验证正式事务回滚",
+            proposed_operations=(Operation(
+                kind="set_parameter",
+                target_body="Body",
+                arguments={
+                    "object": "Pad",
+                    "property": "Length",
+                    "value": quantity("0.025"),
+                },
+                write_names=("Pad",),
+            ),),
+        ),
+    )
+    rollback_base = root / "rollback-base.FCStd"
+    doc.saveCopy(str(rollback_base))
+    rollback_preview = worker.simulate(
+        rollback_base, rollback_manifest, root / "rollback-shadow"
+    )
+    mismatched_preview = replace(
+        rollback_preview,
+        preview_result_fingerprint="f" * 64,
+    )
+    rollback_result = coordinator.commit(
+        rollback_manifest,
+        mismatched_preview,
+        approval.mint(rollback_manifest, mismatched_preview),
+    )
+    assert rollback_result.status == "blocked"
+    assert rollback_result.error["code"] == "SHADOW_MISMATCH"
+    assert rollback_result.recovered
+    assert rollback_result.pre_checkpoint and Path(rollback_result.pre_checkpoint).is_file()
     assert abs(doc.getObject("Pad").Length.Value - 20.0) < 1e-9
     assert abs(doc.getObject("Pad").Shape.Volume - 16000.0) < 1e-6
 

@@ -10,6 +10,8 @@
   },
   "developmentRuntime": {
     "python": "3.11.14",
+    "pip": "25.3",
+    "truststore": "0.10.4 (pip vendored)",
     "qt": "6.8.3",
     "pyside": "6.8.3",
     "occt": "7.8.1"

@@ -9,7 +9,7 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 - 平台：Apple Silicon，macOS 14+
 - CAD Runtime：FreeCAD 1.1.3（tag 与运行时版本双重锁定）
 - Agent Runtime：Python 3.11 helper
-- 首个正式 Provider：DeepSeek BYOK
+- 首个正式 Provider：DeepSeek V4 Flash BYOK（Thinking + Tool Calls）
 - 发布：完整 Developer ID 签名、公证 DMG；初始 Beta 不自动更新
 - 登录：P0/Beta 不需要登录
 
@@ -19,8 +19,11 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 ./scripts/test.sh
 ./scripts/test_agent_runtime.sh
 ./scripts/test_freecad.sh
-./scripts/test_benchmarks.sh              # 30-case deterministic smoke set, 3 runs each
+./scripts/test_benchmarks.sh              # 30-case diverse deterministic set, 3 runs each
 ./scripts/test_shadow_sandbox.sh dist/semaCAD.app  # P0 release gate
+./scripts/test_gui_commit_flow.sh dist/semaCAD.app # preview/confirm/dirty/recovery
+./scripts/test_all_workbenches.sh dist/semaCAD.app # 20 official workbenches
+./scripts/test_deepseek_live.sh dist/semaCAD.app    # explicit online BYOK test
 ./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app
 ./scripts/verify_freecad_dmg.sh /path/to/FreeCAD_1.1.3-macOS-arm64-py311.dmg
 ./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app "Apple Development: ..."
@@ -49,12 +52,23 @@ Developer ID：
 - `schemas`：公开 JSON Schema
 - `packaging/macos`：品牌、entitlements 与打包基线
 - `tests`：纯 Python 单元测试和 FreeCAD headless 集成测试
-- `benchmarks`：40 项 Beta 验收目录；10 个负例已绑定可执行证据，未实现的多样化
-  正例 fixture 明确标记为 `planned`
+- `benchmarks`：40 项 Beta 验收目录；30 个确定性正例 fixture 和 10 个负例均已
+  绑定可执行证据
 
-`test_benchmarks.sh` 运行的是 10 个新零件和 20 个既有 FCStd 参数修改的确定性
-工具链冒烟集，不等同于目录中覆盖完整 L2 能力和自然语言歧义处理的 Beta 基准，
-也不能单独用于宣称模型完成率达到 85%。
+`test_benchmarks.sh` 运行的是 10 个新零件和 20 个既有 FCStd 修改的多样化确定性
+工具链基准，覆盖冻结 L2 特征链、原生草图编辑、保存重开与正式/影子等价；它仍
+不等同于真实模型 API 的自然语言基准，不能单独用于宣称模型完成率达到 85%。
+
+L3 的“全约束矩形加凸台”和“定位孔加阵列”以本地维护的确定性 recipe 工具
+提供。模型只填严格参数，Harness 在进入 Manifest 前将其展开为原生 L2 操作；
+recipe 名称和 semaCAD 私有对象都不会写入 FCStd。
+
+`test_deepseek_live.sh` 会产生真实 API 费用，仅在操作者已明确配置测试 Key 时运行。
+它从 macOS Keychain 读取凭据，日志不输出 Key、原始 Provider 请求、推理内容或
+完整尺寸计划。当前单个澄清负例和单个矩形凸台正例通过，不代表 30 个自然语言
+正例已经达到 85% 完成率。
+
+当前逐项完成度与外部门禁见 `docs/v1-requirements-matrix.md`。
 
 ## 法律与品牌
 

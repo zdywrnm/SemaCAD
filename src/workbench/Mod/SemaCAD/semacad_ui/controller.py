@@ -3,7 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import time
 import uuid
 
@@ -14,6 +17,7 @@ from PySide6 import QtCore, QtWidgets
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.approval import ApprovalService
 from semacad_core.commit import SafeCommitCoordinator
+from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
 from semacad_core.protocol import CandidatePlan, SUPPORTED_OPERATION_KINDS
 from semacad_core.store import CompanionStore
@@ -66,7 +70,19 @@ class PendingPreview:
     adapter: FreeCADDocumentAdapter
 
 
+@dataclass
+class PlanSession:
+    document: object
+    snapshot: object
+    provider_context: object
+    original_prompt: str
+    continuation: list[dict]
+    revision_count: int = 0
+
+
 class SemaCADController(QtCore.QObject):
+    MAX_HARNESS_REVISIONS = 3
+
     def __init__(self) -> None:
         super().__init__()
         self.module_dir = Path(__file__).resolve().parents[1]
@@ -76,7 +92,7 @@ class SemaCADController(QtCore.QObject):
         self.runtime = AgentRuntimeClient(self.module_dir)
         self._requests: set[QtCore.QThread] = set()
         self._document_state: dict[int, tuple[str, int]] = {}
-        self._plan_sources: dict[str, tuple[object, object, object]] = {}
+        self._plan_sources: dict[str, PlanSession] = {}
         self._pending_preview: PendingPreview | None = None
         self._provider_history: dict[int, list[dict]] = {}
         self._conversation_records: dict[str, list[dict]] = {}
@@ -85,6 +101,9 @@ class SemaCADController(QtCore.QObject):
         self._storage_checked = False
         self._approval = ApprovalService(ttl_seconds=60)
         self._preview_overlay: tuple[object, object] | None = None
+        self._shadow_readiness_started = False
+        self._shadow_ready = False
+        self._shadow_readiness_error: str | None = None
         application = QtWidgets.QApplication.instance()
         if application is not None:
             application.aboutToQuit.connect(self.shutdown)
@@ -96,6 +115,7 @@ class SemaCADController(QtCore.QObject):
         self._load_translation()
         self._apply_theme()
         self.show_agent_dock()
+        self._start_shadow_readiness_probe()
         if App.ActiveDocument is None:
             self.show_home()
 
@@ -166,7 +186,7 @@ class SemaCADController(QtCore.QObject):
 
     def open_recent(self, path: str) -> None:
         if path and Path(path).is_file():
-            Gui.open(path)
+            App.openDocument(path)
             self.show_agent_dock()
 
     def activate_advanced_cad(self) -> None:
@@ -174,17 +194,46 @@ class SemaCADController(QtCore.QObject):
         self.show_agent_dock()
 
     def show_recovery_status(self) -> None:
-        incomplete = self._companion_store().list_incomplete_operations()
+        store = self._companion_store()
+        incomplete = store.list_incomplete_operations()
         if not incomplete:
             QtWidgets.QMessageBox.information(
                 Gui.getMainWindow(), "崩溃恢复", "没有检测到未完成的正式写入。"
             )
             return
-        QtWidgets.QMessageBox.warning(
+        labels = [
+            f"{index + 1}. 操作 {record.operation_id[:12]} · 文档 {record.document_instance_id[:12]}"
+            for index, record in enumerate(incomplete)
+        ]
+        selected, accepted = QtWidgets.QInputDialog.getItem(
             Gui.getMainWindow(),
             "检测到未完成写入",
-            f"检测到 {len(incomplete)} 个未完成操作。semaCAD 不会自动覆盖当前文档；"
-            "请打开对应文档后，从提交前 checkpoint 人工恢复。",
+            "选择一个操作，semaCAD 将从只读提交前 checkpoint 创建并打开恢复副本。\n"
+            "原 FCStd 和 checkpoint 都不会被覆盖。",
+            labels,
+            0,
+            False,
+        )
+        if not accepted:
+            return
+        record = incomplete[labels.index(selected)]
+        try:
+            recovery_copy = store.create_recovery_copy(record)
+            recovered_document = App.openDocument(str(recovery_copy))
+            if recovered_document is None:
+                raise RuntimeError("FreeCAD 未能打开恢复副本")
+            store.mark_incomplete_recovered(record.idempotency_key, recovery_copy)
+            self.show_agent_dock()
+        except Exception as error:
+            QtWidgets.QMessageBox.critical(
+                Gui.getMainWindow(), "恢复失败", str(error)
+            )
+            return
+        QtWidgets.QMessageBox.information(
+            Gui.getMainWindow(),
+            "已打开恢复副本",
+            "已在新文档中打开提交前状态。原 FCStd 未被修改；"
+            "请使用“另存为”选择正式保存位置。",
         )
 
     def show_provider_settings(self) -> None:
@@ -207,6 +256,55 @@ class SemaCADController(QtCore.QObject):
         worker.finished.connect(lambda: self._requests.discard(worker))
         worker.finished.connect(worker.deleteLater)
         worker.start()
+
+    def _start_shadow_readiness_probe(self) -> None:
+        if self._shadow_readiness_started:
+            return
+        self._shadow_readiness_started = True
+        helper = (
+            Path(App.getHomePath()).parent
+            / "Helpers"
+            / "SemaCADShadowWorker.app"
+            / "Contents"
+            / "MacOS"
+            / "semacad-shadow-worker"
+        )
+        self.background_task(
+            lambda: self._probe_shadow_helper(helper),
+            self._shadow_probe_succeeded,
+            self._shadow_probe_failed,
+        )
+
+    @staticmethod
+    def _probe_shadow_helper(helper: Path) -> bool:
+        if not helper.is_file():
+            raise FileNotFoundError("签名 Shadow Worker 不存在")
+        environment = {
+            key: value for key, value in os.environ.items() if key in {"LANG", "LC_ALL"}
+        }
+        environment.update({"PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        with tempfile.TemporaryDirectory(prefix="semacad-shadow-readiness-") as directory:
+            completed = subprocess.run(
+                [str(helper), "--safe-mode", "--version"],
+                cwd=directory,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+                check=False,
+            )
+        if completed.returncode != 0:
+            raise RuntimeError("Shadow Worker readiness probe failed")
+        return True
+
+    def _shadow_probe_succeeded(self, _: object) -> None:
+        self._shadow_ready = True
+        self._shadow_readiness_error = None
+
+    def _shadow_probe_failed(self, message: str) -> None:
+        self._shadow_ready = False
+        self._shadow_readiness_error = message
 
     def _companion_store(self) -> CompanionStore:
         if self._store is None:
@@ -287,7 +385,13 @@ class SemaCADController(QtCore.QObject):
                 capabilities=self._provider_capabilities(),
                 policy=policy,
             )
-            self._plan_sources[task_id] = (doc, snapshot, context)
+            self._plan_sources[task_id] = PlanSession(
+                document=doc,
+                snapshot=snapshot,
+                provider_context=context,
+                original_prompt=prompt,
+                continuation=[],
+            )
             records = self._conversation_records.setdefault(document_instance_id, [])
             records.append({"role": "user", "text": prompt, "timestamp": int(time.time())})
             store.upsert_document(
@@ -312,8 +416,8 @@ class SemaCADController(QtCore.QObject):
                 "messages": history,
                 "thinking": True,
             },
-            lambda result: self._plan_received(result, dock),
-            lambda message: self._plan_failed(message, dock),
+            lambda result: self._plan_received(result, dock, task_id),
+            lambda message: self._plan_request_failed(task_id, message, dock),
         )
 
     def _provider_capabilities(self) -> tuple[str, ...]:
@@ -334,9 +438,7 @@ class SemaCADController(QtCore.QObject):
                 return tuple(result)
         except (OSError, KeyError, TypeError, json.JSONDecodeError):
             pass
-        return tuple(
-            f"L2:{name}" for name in sorted(SUPPORTED_OPERATION_KINDS) if name != "edit_sketch"
-        )
+        return tuple(f"L2:{name}" for name in sorted(SUPPORTED_OPERATION_KINDS))
 
     @staticmethod
     def _task_object_names(snapshot, prompt: str) -> set[str]:
@@ -377,40 +479,42 @@ class SemaCADController(QtCore.QObject):
         names.update(selected)
         return names
 
-    def _plan_received(self, result: dict, dock: AgentDock) -> None:
+    def _plan_received(
+        self,
+        result: dict,
+        dock: AgentDock,
+        expected_task_id: str | None = None,
+    ) -> None:
         try:
             plan = CandidatePlan.from_dict(result["candidatePlan"])
         except Exception as error:
+            if expected_task_id is not None:
+                self._plan_sources.pop(expected_task_id, None)
             self._plan_failed(str(error), dock)
             return
+        if expected_task_id is not None and plan.task_id != expected_task_id:
+            self._plan_sources.pop(expected_task_id, None)
+            self._plan_failed("模型计划与当前任务不匹配，已阻止继续。", dock)
+            return
+        source = self._plan_sources.get(plan.task_id)
         continuation = result.get("continuationMessages", [])
         if isinstance(continuation, list) and all(isinstance(item, dict) for item in continuation):
-            source = self._plan_sources.get(plan.task_id)
             if source is not None:
-                self._provider_history[id(source[0])] = continuation[-12:]
+                source.continuation = [dict(item) for item in continuation]
+                self._provider_history[id(source.document)] = source.continuation[-12:]
         dock.set_busy(False)
         dock.show_candidate_plan(plan, str(result.get("model", "DeepSeek")))
-        source = self._plan_sources.pop(plan.task_id, None)
-        if source is not None:
-            document_id = self._document_state[id(source[0])][0]
-            records = self._conversation_records.setdefault(document_id, [])
-            records.append(
-                {
-                    "role": "assistant",
-                    "summary": plan.summary,
-                    "clarificationQuestions": list(plan.clarification_questions),
-                    "operationKinds": [item.kind for item in plan.proposed_operations],
-                    "timestamp": int(time.time()),
-                }
-            )
-            self._companion_store().save_conversation(document_id, {"messages": records})
-        if plan.clarification_questions:
-            return
         if source is None:
             dock.show_error("候选计划对应的本地基态已失效，请重新生成。")
             return
-        document, snapshot, provider_context = source
+        if plan.clarification_questions:
+            self._complete_plan_session(plan.task_id, plan)
+            return
+        document = source.document
+        snapshot = source.snapshot
+        provider_context = source.provider_context
         if App.ActiveDocument is not document:
+            self._plan_sources.pop(plan.task_id, None)
             dock.show_error("当前文档已经切换，请回到原文档并重新生成计划。")
             return
         try:
@@ -423,7 +527,10 @@ class SemaCADController(QtCore.QObject):
                 {item.kind for item in plan.proposed_operations}.difference(allowed_operations)
             )
             if disallowed:
-                raise RuntimeError("候选计划包含当前构建未开放的操作：" + ", ".join(disallowed))
+                raise SemaError(
+                    ErrorCode.UNSUPPORTED_OPERATION,
+                    "candidate plan contains disabled operations: " + ", ".join(disallowed),
+                )
             manifest = compile_manifest(
                 snapshot,
                 plan,
@@ -458,22 +565,53 @@ class SemaCADController(QtCore.QObject):
                     helper_bundle / "Contents" / "Mod" / "SemaCAD" / "vendor"
                 ),
                 require_release_helper=True,
-                timeout_seconds=15,
+                # The background readiness probe normally primes Gatekeeper and
+                # dyld. Keep a fail-closed 60 s cold-start ceiling for the first
+                # request after a fresh install or signature change.
+                timeout_seconds=60,
             )
         except Exception as error:
-            dock.show_error(str(error))
+            self._request_plan_revision(plan.task_id, plan, "compile", error, dock)
             return
         dock.set_busy(True, "正在本地试算…")
         self.background_task(
             lambda: worker.simulate(base_path, manifest, preview_directory),
-            lambda preview: self._preview_ready(document, adapter, manifest, preview, dock),
-            lambda message: self._preview_failed(message, dock),
+            lambda preview: self._preview_ready(
+                document,
+                adapter,
+                manifest,
+                preview,
+                dock,
+                task_id=plan.task_id,
+                plan=plan,
+            ),
+            lambda message: self._request_plan_revision(
+                plan.task_id,
+                plan,
+                "shadow",
+                message,
+                dock,
+            ),
         )
 
-    def _preview_ready(self, document, adapter, manifest, preview, dock: AgentDock) -> None:
+    def _preview_ready(
+        self,
+        document,
+        adapter,
+        manifest,
+        preview,
+        dock: AgentDock,
+        *,
+        task_id: str | None = None,
+        plan: CandidatePlan | None = None,
+    ) -> None:
         if App.ActiveDocument is not document:
+            if task_id is not None:
+                self._plan_sources.pop(task_id, None)
             self._preview_failed("试算期间文档已切换，预览已作废。", dock)
             return
+        if task_id is not None and plan is not None:
+            self._complete_plan_session(task_id, plan)
         coordinator = SafeCommitCoordinator(self._companion_store(), self._approval, adapter)
         self._pending_preview = PendingPreview(document, manifest, preview, coordinator, adapter)
         dock.set_busy(False)
@@ -485,6 +623,113 @@ class SemaCADController(QtCore.QObject):
     def _preview_failed(message: str, dock: AgentDock) -> None:
         dock.set_busy(False)
         dock.show_error(message)
+
+    def _complete_plan_session(self, task_id: str, plan: CandidatePlan) -> None:
+        source = self._plan_sources.pop(task_id, None)
+        if source is None:
+            return
+        document_state = self._document_state.get(id(source.document))
+        if document_state is None:
+            return
+        document_id = document_state[0]
+        records = self._conversation_records.setdefault(document_id, [])
+        records.append(
+            {
+                "role": "assistant",
+                "summary": plan.summary,
+                "clarificationQuestions": list(plan.clarification_questions),
+                "operationKinds": [item.kind for item in plan.proposed_operations],
+                "harnessRevisions": source.revision_count,
+                "timestamp": int(time.time()),
+            }
+        )
+        self._companion_store().save_conversation(document_id, {"messages": records})
+
+    @staticmethod
+    def _provider_safe_diagnostic(error: object) -> tuple[str, str]:
+        if isinstance(error, SemaError):
+            code = error.code.value
+            message = error.message
+        else:
+            rendered = str(error)
+            prefix, separator, remainder = rendered.partition(":")
+            known = {item.value for item in ErrorCode}
+            if separator and prefix in known:
+                code = prefix
+                message = remainder.strip()
+            else:
+                code = ErrorCode.VALIDATION_FAILED.value
+                message = "The local Harness rejected the candidate plan."
+        if (
+            len(message) > 320
+            or "/" in message
+            or "\\" in message
+            or any(not character.isprintable() for character in message)
+        ):
+            message = "The local Harness rejected the candidate plan."
+        return code, message
+
+    def _request_plan_revision(
+        self,
+        task_id: str,
+        plan: CandidatePlan,
+        phase: str,
+        error: object,
+        dock: AgentDock,
+    ) -> None:
+        source = self._plan_sources.get(task_id)
+        if source is None:
+            self._plan_failed("候选计划的本地修订会话已失效，请重新生成。", dock)
+            return
+        if App.ActiveDocument is not source.document:
+            self._plan_sources.pop(task_id, None)
+            self._plan_failed("修订前文档已经切换，已阻止继续。", dock)
+            return
+        code, message = self._provider_safe_diagnostic(error)
+        if source.revision_count >= self.MAX_HARNESS_REVISIONS:
+            self._complete_plan_session(task_id, plan)
+            self._plan_failed(
+                f"本地验证在 {self.MAX_HARNESS_REVISIONS} 轮修订后仍未通过：{code}。"
+                "请调整需求或手工检查文档后重试。",
+                dock,
+            )
+            return
+        source.revision_count += 1
+        revision_prompt = (
+            "上一候选计划未通过本地 Harness。只修订候选计划，不要声称已经提交；"
+            "保持相同 taskId，并使用已披露的操作 Schema。诊断："
+            + json.dumps(
+                {
+                    "phase": phase,
+                    "code": code,
+                    "message": message,
+                    "revision": source.revision_count,
+                    "maximumRevisions": self.MAX_HARNESS_REVISIONS,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+        dock.set_busy(
+            True,
+            f"本地诊断未通过，正在自动修订 {source.revision_count}/{self.MAX_HARNESS_REVISIONS}…",
+        )
+        self.runtime_request(
+            "provider.plan",
+            {
+                "provider": "deepseek",
+                "prompt": revision_prompt,
+                "context": source.provider_context.to_dict(),
+                "messages": source.continuation,
+                "thinking": True,
+            },
+            lambda result: self._plan_received(result, dock, task_id),
+            lambda failure: self._plan_request_failed(task_id, failure, dock),
+        )
+
+    def _plan_request_failed(self, task_id: str, message: str, dock: AgentDock) -> None:
+        self._plan_sources.pop(task_id, None)
+        self._plan_failed(message, dock)
 
     def _show_geometry_preview(self, document, manifest, preview) -> bool:
         if not preview.preview_artifact or not Path(preview.preview_artifact).is_file():

@@ -171,6 +171,35 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(list(self.root.glob("*.FCStd")), [])
         store.close()
 
+    def test_failed_automatic_recovery_is_recorded_and_never_left_committing(self) -> None:
+        manifest, preview = fixture()
+        store = CompanionStore(self.root / "store")
+        approval = ApprovalService(secret=b"d" * 32)
+
+        class RecoveryFailAdapter(FakeAdapter):
+            def apply_manifest(self, candidate):
+                super().apply_manifest(candidate)
+                self.current_base = "a" * 64
+
+            def restore_checkpoint(self, checkpoint):
+                raise RuntimeError("restore failed")
+
+        adapter = RecoveryFailAdapter(
+            self.root,
+            manifest.document_instance_id,
+            manifest.base_fingerprint,
+            "e" * 64,
+        )
+        coordinator = SafeCommitCoordinator(store, approval, adapter)
+        result = coordinator.commit(manifest, preview, approval.mint(manifest, preview))
+        self.assertEqual(result.status, "blocked")
+        self.assertEqual(result.error["code"], ErrorCode.RECOVERY_REQUIRED.value)
+        self.assertFalse(result.recovered)
+        self.assertEqual(store.list_incomplete_operations(), ())
+        record = store.get_operation(manifest.idempotency_key)
+        self.assertEqual(record.status, "blocked")
+        store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

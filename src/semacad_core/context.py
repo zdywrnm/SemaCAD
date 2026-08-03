@@ -71,6 +71,9 @@ def build_provider_context(
         if policy.include_shape_summary and item.shape_summary is not None:
             disclosed["shapeSummary"] = dict(item.shape_summary)
             categories.add("shape.summary")
+        if item.diagnostics:
+            disclosed["diagnostics"] = list(item.diagnostics)
+            categories.add("diagnostics")
         objects.append(disclosed)
 
     return ProviderContext(
