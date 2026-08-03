@@ -21,7 +21,7 @@
 | Companion Store、checkpoint、迁移和隐私 | 已验证（开发范围） | 20 次保留、固定版本、10 GB 提示、迁移前备份、高版本拒绝、只读 checkpoint、可写恢复副本、会话关闭/清除 | 大体量长期运行与正式包隐私审计 |
 | 文件/网络/Addon/外链边界 | 部分验证 | Shadow 无网络；Provider 最小上下文；第三方对象和跨文档写入失败关闭 | opaque 文件 handle 的完整 UI 端到端审计；全部插件/宏隔离验收 |
 | 更新、品牌和许可 | 开发基线已实现 | 手动 HTTPS 下载页、自有图标、“基于 FreeCAD 1.1.3”、许可/补丁入口 | 正式下载页和当前版+前两版回滚资产 |
-| Developer ID、Hardened Runtime、公证、DMG | 签名与 DMG 已验证，公证阻塞 | 1,832 个唯一 Mach-O 已完成 Developer ID + Hardened Runtime + secure timestamp；正式 Bundle ID/版本、helper 沙箱权限和内层签名通过；DMG CRC/挂载通过，SHA-256 `4fe7729f…11d63779` | Keychain 缺 `semacad-notary-profile`；尚未 notarize、staple 和通过最终 Gatekeeper，当前不可分发 |
+| Developer ID、Hardened Runtime、公证、DMG | 本机发行门已验证 | 1,832 个唯一 Mach-O 与 DMG 容器均完成 Developer ID + secure timestamp；最终 Submission `bac47c7c…` Accepted、issues=null；staple、DMG 与挂载 App Gatekeeper 均为 Notarized Developer ID；最终 SHA-256 `205aaa34…d13d9c7` | macOS 14/15 干净下载；macOS 26 真实 quarantine 拖拽安装；正式下载页 |
 | macOS 14/15/26、安装升级回滚、真实 Beta 用户 | 部分验证 | macOS 26.6 开发构建功能门禁和 20 工作台通过 | macOS 14/15；正式包安装升级回滚；至少一名机械 CAD Beta 用户 |
 
 ## 当前可复现门禁

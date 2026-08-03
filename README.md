@@ -38,13 +38,16 @@ Developer ID：
 
 ```bash
 ./scripts/sign_release.sh dist/semaCAD.app "Developer ID Application: ..."
-./scripts/create_dmg.sh dist/semaCAD.app artifacts/semaCAD.dmg
+./scripts/create_dmg.sh dist/semaCAD.app artifacts/semaCAD.dmg \
+  "Developer ID Application: ..."
 ./scripts/notarize_dmg.sh artifacts/semaCAD.dmg semacad-notary-profile
 ```
 
 公证脚本只接受预先保存在 macOS Keychain 的 `notarytool` profile，不接受明文 Apple 凭据。
 发行签名脚本会在签名前把开发构建提升为 `com.semacad.desktop`、数字版本号和
 公开维护地址，并由发行校验再次拒绝 `.dev` 元数据、缺失时间戳或不安全权限。
+DMG 生成脚本同样要求 Developer ID Application 身份，并在提交公证前签署最终
+磁盘映像容器；App 签名、DMG 签名、公证和 staple 缺一不可。
 
 ## 目录
 

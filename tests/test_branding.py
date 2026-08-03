@@ -89,6 +89,20 @@ class BrandingTests(unittest.TestCase):
         self.assertIn("bundle identifier is not com.semacad.desktop", verifier)
         self.assertIn("bundle version is not numeric x.y.z", verifier)
 
+    def test_release_dmg_is_signed_before_notarization(self) -> None:
+        creator = (ROOT / "scripts/create_dmg.sh").read_text(encoding="utf-8")
+        notarizer = (ROOT / "scripts/notarize_dmg.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Developer ID Application identity is required", creator)
+        self.assertLess(
+            creator.index("hdiutil create"),
+            creator.index('codesign --force --timestamp --sign "${IDENTITY}"'),
+        )
+        self.assertIn("codesign --verify --verbose=2", creator)
+        self.assertIn("--type open", notarizer)
+        self.assertIn("context:primary-signature", notarizer)
+
 
 if __name__ == "__main__":
     unittest.main()
