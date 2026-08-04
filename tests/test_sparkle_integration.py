@@ -16,6 +16,8 @@ class SparkleIntegrationTests(unittest.TestCase):
             "EXPECTED_SHA256=015336b601493e05c237964954bff6191370003d94edefe663724c88840d73cc",
             source,
         )
+        self.assertIn('mktemp -d "${CACHE_ROOT}/.Sparkle-${VERSION}.extract.XXXXXX"', source)
+        self.assertNotIn('if [[ ! -d "${EXTRACTED}" ]]', source)
 
     def test_objcpp_bridge_uses_explicit_host_bundle_on_main_thread(self) -> None:
         bridge = (ROOT / "native/updater/semacad_updater.mm").read_text(encoding="utf-8")
@@ -35,6 +37,9 @@ class SparkleIntegrationTests(unittest.TestCase):
         self.assertIn("ctypes.CDLL", service)
         self.assertIn('ancestor.name == "Contents"', service)
         self.assertIn("Gui.getMainWindow().close", service)
+        self.assertIn("Gui.getDocument(document.Name)", service)
+        self.assertIn('getattr(gui_document, "Modified", True)', service)
+        self.assertNotIn('getattr(document, "Touched"', service)
         self.assertNotIn("urllib", service)
         self.assertNotIn("requests", service)
         for runtime in (ROOT / "src/semacad_agent").glob("*.py"):

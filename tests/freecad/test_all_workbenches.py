@@ -17,10 +17,10 @@ def main() -> None:
     application = QtWidgets.QApplication.instance()
     assert application is not None
     available = Gui.listWorkbenches()
-    assert "SemaCADWorkbench" in available
-    assert Gui.activeWorkbench().name() == "SemaCADWorkbench"
-    official = sorted(name for name in available if name != "SemaCADWorkbench")
-    assert len(official) >= 15, official
+    assert "SemaCADWorkbench" not in available
+    assert Gui.activeWorkbench().name() == "PartDesignWorkbench"
+    official = sorted(available)
+    assert len(official) >= 20, official
     target = os.environ.get("SEMACAD_WORKBENCH_TARGET")
     if target is None:
         print("SEMACAD_WORKBENCH_LIST=" + json.dumps(official), flush=True)

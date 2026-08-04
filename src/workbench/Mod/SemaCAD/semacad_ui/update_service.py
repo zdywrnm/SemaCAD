@@ -102,8 +102,14 @@ class UpdateService:
     def has_unsaved_documents() -> bool:
         for document in App.listDocuments().values():
             filename = str(getattr(document, "FileName", ""))
-            touched = bool(getattr(document, "Touched", False))
-            if not filename or touched:
+            if not filename:
+                return True
+            try:
+                gui_document = Gui.getDocument(document.Name)
+            except Exception:
+                # If GUI dirty state cannot be proven clean, postpone safely.
+                return True
+            if gui_document is None or bool(getattr(gui_document, "Modified", True)):
                 return True
         return False
 

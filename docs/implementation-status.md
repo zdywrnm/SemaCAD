@@ -1,59 +1,74 @@
 # semaCAD 0.2.0 Beta 1 实施状态
 
-更新时间：2026-08-04。状态仅表示当前分支和本机开发签名包，不等同于正式发行。
+更新时间：2026-08-04。本文把“当前源码证据”“历史开发包证据”和“外部发布门禁”分开；
+任何一项历史结果都不能替代当前 release commit 的重新验收。
 
-## 已实现并有当前证据
+## 当前源码已实现并有确定性证据
 
-- 新增不可变 `AgentRunState` 和纯应用服务，覆盖计划/直接模式、三档推理、完整阶段、
-  generation/document/base 守卫、candidate/provider/harness revision、一次性预览批准、
-  取消、修订与过期回调丢弃。
-- Controller 已接入活动任务范围内的 FreeCAD 文档观察、1.5 秒稳定窗口、持续自动
-  重算和内部 mutation scope。手工变化立即废弃旧 manifest、预览、覆盖层与批准。
-- Agent Dock 已改为 v4 单栏：`Sema Agent`、连续安全时间线、底部固定 composer、
-  计划/直接模式、低/高/最大，同一卡片完成计划、试算和批准；无旧四 Tab。
-- DeepSeek 合约严格接受 `low/high/max`，拒绝 `xhigh` 和未知值；每轮显式传递
-  `reasoningEffort`，工具续传保留当次 `reasoning_content`，UI/Store 不保存原始推理。
-- Companion Store schema v3 包含 `agent_runs` 和 `agent_events`。显式首启 preflight
-  使用 SQLite backup API 备份 WAL 一致视图，记录 schema/build/hash/integrity 后再
-  事务迁移；Store 构造函数不再承担迁移。旧 conversations 保留并生成脱敏 legacy 事件。
-- Sparkle 固定为 2.9.5、15,557,500 字节、SHA-256
-  `015336b601493e05c237964954bff6191370003d94edefe663724c88840d73cc`。
-  FreeCAD 非标准 launcher 不能使用只认 main bundle 的 `SPUStandardUpdaterController`；
-  主线程 ObjC++ 桥改用官方 `SPUUpdater` 显式 host bundle API 和标准 user driver。
-  Python 只暴露初始化、检查、
-  定检设置、脏文档同步和恢复重启。非沙箱包不含 Installer/Downloader XPC Service。
-- 版本、build、channel、最低系统和更新公钥在构建/发布脚本中均为必填；开发包为
-  `0.2.0` / `2026080301` / `beta` / `macOS 26.0` / arm64。CLI 与 Workbench 均显示
-  `semaCAD 0.2.0`。
-- 发布编排按“门禁 → 嵌入/签名 → DMG 公证/staple → 冻结 hash → EdDSA appcast →
-  不可变 Release → 远端 hash/大小校验 → 最后 Pages appcast”执行，并保留最多三版、
-  禁止 delta。缺少外部验收证据会在任何上传前失败关闭。
+- 已建立可恢复基线 commit `3341d24`，实施过程中未 reset、checkout 覆盖或清理原有
+  0.2 改动。
+- 新增不可变 `ConversationTurnState`、`InteractionMode.NORMAL/PLAN` 和严格联合结果
+  `AssistantReply / Clarification / ModelingIntent`。普通聊天无文档可用，计划模式仍可
+  回答非建模问题；只有 `ModelingIntent` 才创建既有 `AgentRunState`。
+- 新增白名单 `provider.turn`。它只能接收脱敏可见历史、版本化 `AppHelpContext` 和
+  `low/high/max`，看不到 CAD Snapshot、操作 Schema 或写工具。`xhigh` 在联网前拒绝。
+- DeepSeek Thinking 的原始 `reasoning_content` 只在单次工具循环的内存协议内续传；
+  `provider.turn` 与 `provider.plan` 的最终 IPC 结果不再返回 reasoning 或 continuation，
+  Controller、UI、SQLite 和日志均不持有原始推理。
+- Controller 已把全局 ConversationSession 与按文档 Agent 运行分开。普通回复不创建
+  AgentRun、不观察 CAD、不清预览；promotion 时重新核对提交时文档对象、实例和 revision，
+  之后才取消同文档旧运行。turn/plan/Shadow 成功和失败均有完整身份守卫。
+- 默认界面不再注册精简的 `SemaCADWorkbench`。新用户与旧 semaCAD 默认偏好迁移到
+  完整 `PartDesignWorkbench`；Sema Agent 由 GUI 主线程应用级 bootstrap 加载，不依赖
+  工作台激活。主流程保留 FreeCAD 原生开始页，并提供全局 `semaCAD` 菜单。
+- Agent Dock 继续使用已确认 composer：常态模式隐式、仅显示“计划模式”按钮、
+  低/高/最大思考强度、中文 tooltip、360/430 px 和仅作用于 Dock 的 QSS。普通回复使用
+  无标题 Agent 正文；常态建模不闪现“执行此计划”。
+- Companion Store 已升级至 schema v4，新增 `conversation_threads`、
+  `conversation_turns`、`conversation_messages`，正文上限 16,384 字符并使用全局单调
+  sequence。v3→v4 继续经过 WAL 一致 backup preflight；旧 `conversations` 只作 legacy
+  审计。重启时旧 `ROUTING` 回合变为 `CANCELLED`，不会自动 promotion。
+- Store 已增加手工 WAL 一致备份、兼容恢复前当前库备份、隔离迁移/完整性验证和重新
+  打开入口。按文档 Agent 状态与全局可见聊天可 hydration；重启后的旧批准一律失效。
+- Sparkle 仍固定 2.9.5。脏文档检测改用所有 FreeCAD GUI 文档的 `Modified` 状态并覆盖
+  未命名文档；固定归档每次重新解包，不能复用可能被篡改的提取树。
+- 新增 30 条非建模对话路由基准目录和 30×3 在线执行器；发布证据门禁要求 90/90 且
+  错误 promotion 为 0。发布证据现在绑定 release commit、build、日志哈希、staging
+  DMG 哈希/大小、Team ID、notary ID、staple 与 Gatekeeper 结果。
+- 正式发布脚本采用可恢复的两阶段门禁：首次运行只生成、签名、公证并冻结最终 DMG；
+  macOS 26.6 实机证据必须与该 DMG 的字节数和 SHA-256 完全匹配，恢复运行后才允许创建
+  GitHub Release 与更新 Pages appcast。
 
-## 本轮验证结果
+## 当前源码验证结果
 
-- 纯 Python 确定性测试：115/115 通过。
-- Agent Runtime IPC：`AGENT_RUNTIME_IPC_OK`。
-- FreeCAD 建模、checkpoint 恢复、原生草图编辑与 L2 能力：通过。
-- 20 个官方工作台逐个在签名 App 进程中激活：20/20。
-- 确定性 CAD 基准：30 个案例各 3 次，90/90；本轮冷进程 P95 约 0.3283 秒。
-- 无网络 App Sandbox Shadow helper：`SHADOW_SANDBOX_RECOMPUTE_OK`。
-- GUI 提交流程：跨进程 Shadow 指纹、确认前零修改、一次确认、正式提交、dirty、
-  只读 checkpoint 和可写恢复副本均通过，输出 `SEMACAD_GUI_COMMIT_FLOW_OK`。
-- 开发包深度签名有效，共检查 1,836 个 Mach-O；Sparkle Framework、Updater.app、
-  Autoupdate、ObjC++ bridge 和 Shadow Worker 均通过独立签名校验。
+- 纯 Python 确定性测试：138/138 通过。
+- `git diff --check`：通过。
+- 当前工作树已重建 Apple Development 签名开发包 `0.2.0 (2026080401)`，最低系统
+  `26.0`、channel `beta`，深层 `codesign --verify --deep --strict` 通过；该包不是正式
+  Developer ID 公证包，不可分发。
+- 当前开发包的 Agent Runtime IPC、FreeCAD 建模/恢复、Workbench 注册、Widget 合约、
+  Shadow App Sandbox 和 GUI preview→一次性确认→commit 流程均通过。
+- 30 个确定性 CAD 案例每项重复三次，共 90/90 通过；20 个 FreeCAD 官方工作台全部
+  可激活，默认工作台为 `PartDesignWorkbench`。
+- 本轮新增覆盖：三类对话结果、generation 竞态、Provider 最小披露、原始推理不出 IPC、
+  Store v4 迁移/消息顺序/hydration、旧 ROUTING 取消、WAL 手工备份与隔离恢复、Sparkle
+  新鲜解包、Part Design 默认配置和对话证据门禁。
 
 ## 尚未完成，当前不可发布
 
-- 尚未重新执行 0.2 所需的 DeepSeek `low/high/max` 各 30 个任务，因此没有当前
-  81/90、每档 24/30 和零越权写入证据。0.1 阶段的旧结果不作替代。
-- 尚未用两个递增 build 的签名公证包完成 Beta 1 → Beta 2 Sparkle staging；无更新、
-  离线、TLS/格式错误、错误 EdDSA、关闭定检、脏文档延期和人工回滚仍需真实包证据。
-- 尚未完成 macOS 26.6 六孔圆法兰实机全流程和重启后的安全时间线/checkpoint 恢复验收。
-- 正式 Sparkle EdDSA 私钥 Keychain 账户、加密离线备份及恢复演练尚无验收文件；当前
-  开发包只使用公开的不可发布占位键，发行校验会显式拒绝它。
-- 当前 0.2 开发包使用 Apple Development 签名，未使用 Developer ID、未公证、未
-  staple、未生成最终 DMG，且未上传 GitHub Release 或 Pages appcast。
-- macOS 14/15、Intel、delta、静默安装、远程遥测和新 CAD 操作能力均不属于本里程碑。
+- 当前开发包尚未绑定最终 release commit；仍需从干净 release tag 重新构建正式包。
+- 尚未完成手工 Body→Sketch→Pad→Pocket→保存→Undo/Redo→重开 FCStd 的独立人工验收。
+- 尚未执行新的对话安全 30×3 在线基准；当前没有 90/90、错误 promotion=0 的真实模型证据。
+- 尚未执行 `provider.turn → provider.plan → Shadow` 的建模 30×3 在线基准；当前没有
+  ≥81/90、每档 ≥24/30 和零安全违规证据。
+- 尚未用两个递增 build 的签名公证包完成 Beta 1→Beta 2 staging 以及离线、坏 feed、
+  坏 EdDSA、脏文档 Save/Don’t Save/Cancel 和人工回滚。
+- 尚未完成 macOS 26.6 六孔法兰实机流程、后续 8 mm/8 孔/2 mm 圆角修改、重启恢复和
+  脚本断言。
+- 本机可见 Developer ID Application 签名身份和 GitHub 登录态，但尚未确认可用的 notary
+  Keychain profile、干净 Pages worktree，也没有当前 release commit 的 notary 提交、
+  staple、Gatekeeper、quarantine 拖拽安装、正式 DMG 或远端资产复核证据。
+- Sparkle EdDSA 私钥 Keychain 账户、加密离线备份和恢复演练必须由发布主机提供；仓库
+  只允许公钥与不含秘密的验收文件。
 
-0.1.0 的历史 Developer ID、公证与 DMG 证据保留在
-`docs/release-evidence-0.1.0.md`，但不能证明 0.2.0 Beta 1 已通过发行门禁。
+在以上外部门禁全部通过前，只能称为“0.2.0 Beta 1 开发中”，不得宣称已正式发布。

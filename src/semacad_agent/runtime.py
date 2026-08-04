@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from semacad_core.conversation import AppHelpContext
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import ProviderContext, SemaRef, SCHEMA_VERSION
 from semacad_core.strict import reject_unknown, require_fields, require_mapping, require_string
@@ -17,7 +18,14 @@ from .providers import (
 
 class AgentRuntimeService:
     ALLOWED_METHODS = frozenset(
-        {"hello", "credential.put", "credential.status", "credential.delete", "provider.plan"}
+        {
+            "hello",
+            "credential.put",
+            "credential.status",
+            "credential.delete",
+            "provider.turn",
+            "provider.plan",
+        }
     )
 
     def __init__(self, credentials: CredentialStore, providers: Mapping[str, Any] | None = None) -> None:
@@ -71,17 +79,14 @@ class AgentRuntimeService:
         return {"provider": provider, "configured": False}
 
     def _provider_plan(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        allowed = {"provider", "prompt", "context", "messages", "thinking", "reasoningEffort"}
+        allowed = {"provider", "prompt", "context", "thinking", "reasoningEffort"}
         reject_unknown(params, allowed, "provider.plan params")
         require_fields(params, {"provider", "prompt", "context"}, "provider.plan params")
         provider_name = self._provider_name(params["provider"])
         context = self._provider_context(require_mapping(params["context"], "provider.plan.context"))
-        messages = params.get("messages", [])
-        if not isinstance(messages, list) or not all(isinstance(item, dict) for item in messages):
-            raise SemaError(ErrorCode.INVALID_SCHEMA, "provider.plan.messages must be an array of objects")
         thinking = params.get("thinking", True)
-        if not isinstance(thinking, bool):
-            raise SemaError(ErrorCode.INVALID_SCHEMA, "provider.plan.thinking must be boolean")
+        if thinking is not True:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "provider.plan Thinking must be enabled")
         reasoning_effort = params.get("reasoningEffort", DEFAULT_REASONING_EFFORT)
         if not isinstance(reasoning_effort, str) or reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
             raise SemaError(
@@ -92,16 +97,50 @@ class AgentRuntimeService:
             api_key=self.credentials.get(provider_name) or "",
             prompt=require_string(params["prompt"], "provider.plan.prompt"),
             context=context,
-            messages=messages,
             thinking=thinking,
             reasoning_effort=reasoning_effort,
         )
         return {
             "candidatePlan": reply.candidate_plan.to_dict(),
-            "assistantMessage": dict(reply.assistant_message),
-            "continuationMessages": [dict(item) for item in reply.continuation_messages],
             "model": reply.model,
         }
+
+    def _provider_turn(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        allowed = {
+            "provider",
+            "prompt",
+            "history",
+            "appHelpContext",
+            "reasoningEffort",
+        }
+        reject_unknown(params, allowed, "provider.turn params")
+        require_fields(
+            params,
+            {"provider", "prompt", "history", "appHelpContext", "reasoningEffort"},
+            "provider.turn params",
+        )
+        provider_name = self._provider_name(params["provider"])
+        history = params["history"]
+        if not isinstance(history, list) or not all(isinstance(item, dict) for item in history):
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "provider.turn.history must be an array of visible messages",
+            )
+        reasoning_effort = params["reasoningEffort"]
+        if not isinstance(reasoning_effort, str) or reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "provider.turn.reasoningEffort must be low, high, or max",
+            )
+        app_help_context = AppHelpContext.from_dict(params["appHelpContext"])
+        reply = self.providers[provider_name].turn(
+            api_key=self.credentials.get(provider_name) or "",
+            prompt=require_string(params["prompt"], "provider.turn.prompt"),
+            app_help_context=app_help_context,
+            messages=history,
+            reasoning_effort=reasoning_effort,
+        )
+        return {"result": reply.result.to_dict(), "model": reply.model}
 
     def _provider_name(self, value: Any) -> str:
         name = require_string(value, "provider")

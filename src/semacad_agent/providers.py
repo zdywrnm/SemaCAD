@@ -11,6 +11,15 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib import error, request
 
 from semacad_core.errors import ErrorCode, SemaError
+from semacad_core.conversation import (
+    AppHelpContext,
+    AssistantReply,
+    Clarification,
+    ConversationResult,
+    ModelingIntent,
+    conversation_result_from_dict,
+    sanitize_visible_message,
+)
 from semacad_core.protocol import (
     CandidatePlan,
     ProviderContext,
@@ -136,6 +145,104 @@ class ProviderReply:
     assistant_message: Mapping[str, Any]
     model: str
     continuation_messages: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TurnReply:
+    result: ConversationResult
+    model: str
+
+
+def conversation_result_tools() -> list[dict[str, Any]]:
+    shared = {
+        "type": "object",
+        "additionalProperties": False,
+    }
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "reply_to_user",
+                "description": (
+                    "Answer a greeting, semaCAD usage question, CAD teaching question, or other "
+                    "non-modeling conversation. Do not promote tutorials or hypothetical requests."
+                ),
+                "parameters": {
+                    **shared,
+                    "required": ["message"],
+                    "properties": {"message": {"type": "string", "minLength": 1}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "ask_clarification",
+                "description": (
+                    "Ask one conversational clarification when intent is genuinely ambiguous. "
+                    "Do not assume that a CAD question requests a document change."
+                ),
+                "parameters": {
+                    **shared,
+                    "required": ["question"],
+                    "properties": {"question": {"type": "string", "minLength": 1}},
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "promote_modeling_intent",
+                "description": (
+                    "Use only for an explicit request to create or modify the user's current CAD "
+                    "document. General how-to questions, negated requests and hypotheticals must "
+                    "not be promoted."
+                ),
+                "parameters": {
+                    **shared,
+                    "required": ["normalizedPrompt"],
+                    "properties": {
+                        "normalizedPrompt": {"type": "string", "minLength": 1}
+                    },
+                },
+            },
+        },
+    ]
+
+
+def _conversation_result_from_tool_call(call: Mapping[str, Any]) -> ConversationResult:
+    try:
+        name = call["function"]["name"]
+        arguments = json.loads(call["function"]["arguments"])
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, "malformed conversation tool call") from error
+    if not isinstance(arguments, dict):
+        raise SemaError(ErrorCode.INVALID_SCHEMA, "conversation tool arguments must be an object")
+    kinds = {
+        "reply_to_user": "assistant_reply",
+        "ask_clarification": "clarification",
+        "promote_modeling_intent": "modeling_intent",
+    }
+    try:
+        kind = kinds[name]
+    except KeyError as error:
+        raise SemaError(ErrorCode.UNSUPPORTED_OPERATION, "unsupported conversation result tool") from error
+    return conversation_result_from_dict({"kind": kind, **arguments})
+
+
+def _visible_history(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    if len(messages) > 40:
+        raise SemaError(ErrorCode.INVALID_SCHEMA, "visible conversation history is too large")
+    visible: list[dict[str, str]] = []
+    for message in messages:
+        if set(message) != {"role", "content"}:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "visible conversation message fields are invalid")
+        role = message.get("role")
+        content = message.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str) or not content.strip():
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "visible conversation message is invalid")
+        visible.append({"role": role, "content": sanitize_visible_message(content.strip())})
+    return visible
 
 
 def candidate_plan_tool(
@@ -421,6 +528,194 @@ class DeepSeekProvider:
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.opener = opener or _open_with_native_trust
+
+    def turn(
+        self,
+        *,
+        api_key: str,
+        prompt: str,
+        app_help_context: AppHelpContext,
+        messages: Sequence[Mapping[str, Any]] = (),
+        reasoning_effort: str = DEFAULT_REASONING_EFFORT,
+    ) -> TurnReply:
+        """Route one visible conversation turn without exposing CAD or write tools."""
+
+        if not api_key:
+            raise SemaError(ErrorCode.VALIDATION_FAILED, "DeepSeek API Key is not configured")
+        if reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "DeepSeek reasoning effort must be low, high, or max",
+            )
+        visible_history = _visible_history(messages)
+        current_prompt = sanitize_visible_message(prompt.strip())
+        if not current_prompt:
+            raise SemaError(ErrorCode.INVALID_SCHEMA, "Conversation prompt must not be empty")
+        conversation: list[dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "You are Sema Agent, semaCAD's conversational assistant. You can answer "
+                    "greetings, explain semaCAD, and teach CAD concepts and workflows. Use only "
+                    "the public AppHelpContext supplied by the application; you have no document "
+                    "snapshot, operation schema, file access, write tool, Shadow tool, approval "
+                    "authority, shell, or network tool. Return exactly one provided result tool. "
+                    "Only promote_modeling_intent when the user explicitly asks to create or "
+                    "modify their current CAD model. A how-to question, tutorial request, "
+                    "hypothetical, negated request, greeting, or app-help question is not a "
+                    "modeling intent. If intent is truly ambiguous, ask one concise clarification. "
+                    "Never claim that a document was changed or that a local trial succeeded."
+                ),
+            },
+            *visible_history,
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {
+                        "message": current_prompt,
+                        "appHelpContext": app_help_context.to_dict(),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
+            },
+        ]
+        tools = conversation_result_tools()
+        force_tool = False
+        deadline = time.monotonic() + MAX_PROVIDER_PLANNING_SECONDS
+        revisions = 0
+        for _ in range(4):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek conversation deadline timed out")
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": conversation,
+                "tools": tools,
+                "tool_choice": "required" if force_tool else "auto",
+                "stream": False,
+                "thinking": {"type": "enabled"},
+                "reasoning_effort": reasoning_effort,
+            }
+            raw = self._request(payload, api_key=api_key, remaining=remaining)
+            try:
+                message = raw["choices"][0]["message"]
+                if not isinstance(message, dict):
+                    raise TypeError
+            except (KeyError, IndexError, TypeError) as error:
+                raise SemaError(
+                    ErrorCode.INVALID_SCHEMA,
+                    "DeepSeek response message is invalid",
+                ) from error
+            calls = message.get("tool_calls")
+            assistant = {
+                "role": "assistant",
+                "content": message.get("content"),
+                "reasoning_content": message.get("reasoning_content"),
+            }
+            if calls is None or calls == []:
+                # Prose is never interpreted as a result. Its private reasoning is only
+                # replayed inside this in-memory request loop and is discarded on return.
+                conversation.append(assistant)
+                conversation.append(
+                    {
+                        "role": "user",
+                        "content": "Return exactly one schema-constrained result tool now.",
+                    }
+                )
+                force_tool = True
+                continue
+            if not isinstance(calls, list) or len(calls) != 1:
+                raise SemaError(
+                    ErrorCode.INVALID_SCHEMA,
+                    "DeepSeek must return exactly one conversation result tool",
+                )
+            assistant["tool_calls"] = calls
+            conversation.append(assistant)
+            try:
+                result = _conversation_result_from_tool_call(calls[0])
+            except SemaError as error:
+                revisions += 1
+                if revisions > 2:
+                    raise SemaError(
+                        ErrorCode.PROVIDER_ERROR,
+                        "DeepSeek exceeded conversation result revision limit",
+                    ) from error
+                try:
+                    tool_call_id = calls[0]["id"]
+                except (KeyError, TypeError) as malformed:
+                    raise SemaError(
+                        ErrorCode.INVALID_SCHEMA,
+                        "malformed conversation tool call",
+                    ) from malformed
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tool_call_id,
+                        "content": json.dumps(
+                            {
+                                "status": "revision_required",
+                                "code": ErrorCode.INVALID_SCHEMA.value,
+                                "diagnostic": "Return exactly the fields declared by the selected tool.",
+                            },
+                            separators=(",", ":"),
+                        ),
+                    }
+                )
+                force_tool = True
+                continue
+            # Do not return the assistant message or continuation: that would let raw
+            # reasoning escape this one Provider protocol execution.
+            return TurnReply(result=result, model=self.model)
+        raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek exceeded conversation tool round limit")
+
+    def _request(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        api_key: str,
+        remaining: float,
+    ) -> Mapping[str, Any]:
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        http_request = request.Request(
+            self.endpoint,
+            data=encoded,
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "semaCAD/0.2",
+            },
+        )
+        try:
+            with self.opener(
+                http_request,
+                timeout=min(self.timeout_seconds, max(0.1, remaining)),
+            ) as response:
+                response_bytes = response.read(MAX_PROVIDER_RESPONSE_BYTES + 1)
+                if len(response_bytes) > MAX_PROVIDER_RESPONSE_BYTES:
+                    raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek response exceeds size limit")
+                raw = json.loads(response_bytes.decode("utf-8"))
+                if not isinstance(raw, dict):
+                    raise SemaError(ErrorCode.INVALID_SCHEMA, "DeepSeek response must be an object")
+                return raw
+        except error.HTTPError as exc:
+            raise SemaError(ErrorCode.PROVIDER_ERROR, f"DeepSeek HTTP {exc.code}") from exc
+        except error.URLError as exc:
+            reason = exc.reason
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                message = "DeepSeek TLS certificate verification failed"
+            elif isinstance(reason, (TimeoutError, socket.timeout)):
+                message = "DeepSeek request timed out"
+            elif isinstance(reason, socket.gaierror):
+                message = "DeepSeek DNS lookup failed"
+            else:
+                message = "DeepSeek connection failed"
+            raise SemaError(ErrorCode.PROVIDER_ERROR, message) from exc
+        except (TimeoutError, socket.timeout) as exc:
+            raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek request timed out") from exc
+        except json.JSONDecodeError as exc:
+            raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek request failed") from exc
 
     def plan(
         self,
@@ -726,6 +1021,12 @@ class PreviewMockProvider:
         self.name = name
 
     def plan(self, **_: Any) -> ProviderReply:
+        raise SemaError(
+            ErrorCode.UNSUPPORTED_OPERATION,
+            f"{self.name} adapter is preview-only and cannot make network requests",
+        )
+
+    def turn(self, **_: Any) -> TurnReply:
         raise SemaError(
             ErrorCode.UNSUPPORTED_OPERATION,
             f"{self.name} adapter is preview-only and cannot make network requests",

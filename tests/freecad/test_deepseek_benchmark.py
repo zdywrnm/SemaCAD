@@ -267,7 +267,6 @@ def provider_request_with_retry(
                     "provider": "deepseek",
                     "prompt": prompt,
                     "context": context.to_dict(),
-                    "messages": messages,
                     "thinking": True,
                     "reasoningEffort": reasoning_effort,
                 },
@@ -553,12 +552,7 @@ def run_once(
                     return False, revision, last_code, detail
                 if revision >= MAX_REVISIONS:
                     return False, revision, last_code, detail
-                if isinstance(result, dict):
-                    continuation = result.get("continuationMessages", [])
-                    if isinstance(continuation, list) and all(
-                        isinstance(item, dict) for item in continuation
-                    ):
-                        messages = continuation
+                messages = []
                 revision_prompt = (
                     "本地基准 Harness 拒绝了上一候选计划。保持同一 taskId，只修订计划，"
                     "不要声称已提交。诊断："

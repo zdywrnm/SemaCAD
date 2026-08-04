@@ -140,7 +140,7 @@ def main() -> None:
     popover.hide()
     dock.prompt.setPlainText("普通输入")
     dock._submit()
-    assert controller.submissions[-1][1] == "direct"
+    assert controller.submissions[-1][1] == "normal"
     dock.plan_mode_button.setChecked(True)
     dock.prompt.setPlainText("规划输入")
     dock._submit()

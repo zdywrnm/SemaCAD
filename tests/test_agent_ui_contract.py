@@ -21,7 +21,7 @@ class AgentUIContractTests(unittest.TestCase):
         self.assertIn('self.plan_mode_button.setText("计划模式")', agent_source)
         self.assertIn("self.plan_mode_button.setCheckable(True)", agent_source)
         self.assertIn("self.plan_mode_button.setChecked(False)", agent_source)
-        self.assertIn('"plan" if self.plan_mode_button.isChecked() else "direct"', agent_source)
+        self.assertIn('"plan" if self.plan_mode_button.isChecked() else "normal"', agent_source)
         self.assertNotIn("self.mode = QtWidgets.QComboBox()", agent_source)
         self.assertIn("class _ReasoningEffortButton", source)
         self.assertIn("class _ReasoningPopover", source)

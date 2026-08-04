@@ -6,7 +6,7 @@
 
 ```text
 进程 A：semaCAD / FreeCAD Runtime
-  Qt/Coin3D UI + SemaWorkbench + Document Gateway + App::Document
+  Qt/Coin3D UI + native PartDesignWorkbench + Document Gateway + App::Document
              │                              │
    authenticated local IPC       inherited opaque file descriptors
              │                              │
@@ -44,6 +44,11 @@ Agent Runtime、Provider 和 Shadow Worker 都没有更新权限。
 
 ## Agent 运行状态
 
+Composer 面向用户的是 `InteractionMode.NORMAL/PLAN`；默认 NORMAL 不显示模式名。每条
+消息先进入不可变 `ConversationTurnState`，Provider 只能返回普通回复、澄清或明确建模
+意图。前两者结束对话回合且不接触 CAD；只有建模意图才重新解析当前文档并 promotion
+为内部 `AgentMode.DIRECT/PLAN` 运行。计划按钮只改变 promotion 后是否等待“执行此计划”。
+
 每次任务由不可变 `AgentRunState` 表示，并同时绑定 `task_id`、`generation`、
 `document_instance_id` 和 `base_revision`。Provider、编译和 Shadow 的异步返回必须
 同时匹配四项；否则直接丢弃。candidate、provider 和 harness revision 相互独立，
@@ -53,19 +58,22 @@ Agent Runtime、Provider 和 Shadow Worker 都没有更新权限。
 覆盖层和批准；连续稳定 1.5 秒后重算。计划模式回到“执行此计划”，直接模式自动
 重新 Shadow。semaCAD 自身的正式提交处在内部 mutation scope 中，不触发自循环。
 
-Provider 的 Thinking 协议只在单次工具续传中临时保留 `reasoning_content`。UI 和
-Companion Store 只接收阶段、工具活动、真实耗时与脱敏诊断。
+`provider.turn` 看不到 CAD Snapshot、操作 Schema 或写工具。Provider 的 Thinking 协议
+只在单次工具续传中临时保留 `reasoning_content`，最终 IPC 返回不含 assistant continuation。
+UI 和 Companion Store 只接收可见正文、阶段、真实耗时与脱敏诊断。
 
-## Companion Store v3
+## Companion Store v4
 
 首启显式执行 preflight，Store 构造函数不迁移 schema。preflight 使用 SQLite
 backup API 获取包含 WAL 的一致副本，记录来源 schema、目标 build、SHA-256 与
-integrity check，再以事务迁移到 v3。较新 schema、损坏、备份/迁移失败时不打开
+integrity check，再以事务迁移到 v4。较新 schema、损坏、备份/迁移失败时不打开
 Store，Controller 仅禁用 Agent；手工 CAD 继续可用。
 
-`agent_runs` 和 `agent_events` 保存按文档组织的安全时间线。密钥、审批令牌、完整
-Provider 请求、原始推理和未脱敏异常禁止入库。旧 `conversations` 保留，并迁移成
-脱敏 legacy 事件。恢复兼容备份前先创建当前库的一致副本，不做有损原地降级。
+`conversation_threads/turns/messages` 保存连续全局可见聊天；`agent_runs/events` 保存
+按文档组织的安全建模时间线，promotion 通过 Agent task ID 关联。密钥、审批令牌、
+完整 Provider 请求、工具参数、原始推理、本地路径和未脱敏异常禁止进入新表。旧
+`conversations` 仅保留作 legacy 审计。恢复兼容备份前先创建当前库的一致副本，并在
+隔离副本完成迁移和完整性验证后才原子替换，不做有损原地降级。
 
 ## Agent 能力边界
 

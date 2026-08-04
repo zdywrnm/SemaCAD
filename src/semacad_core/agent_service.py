@@ -168,6 +168,11 @@ class AgentApplicationService:
         state = self._runs[task_id]
         return state if state.is_active else None
 
+    def restore_state(self, state: AgentRunState) -> None:
+        """Hydrate a safe persisted state without replaying any command."""
+
+        self._put(state)
+
     def _put(self, state: AgentRunState) -> None:
         self._runs[state.task_id] = state
         if state.is_active:

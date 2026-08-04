@@ -34,20 +34,25 @@ if [[ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]]; then
   exit 5
 fi
 
-if [[ ! -d "${EXTRACTED}" ]]; then
-  TEMP_DIRECTORY="${CACHE_ROOT}/.Sparkle-${VERSION}.extract"
-  if [[ -e "${TEMP_DIRECTORY}" ]]; then
-    print -u2 "Refusing to overwrite incomplete Sparkle extraction: ${TEMP_DIRECTORY}"
-    exit 6
-  fi
-  mkdir "${TEMP_DIRECTORY}"
-  tar -xJf "${ARCHIVE}" -C "${TEMP_DIRECTORY}"
-  mv "${TEMP_DIRECTORY}" "${EXTRACTED}"
-fi
-
-FRAMEWORK="${EXTRACTED}/Sparkle.framework"
-if [[ ! -d "${FRAMEWORK}" ]]; then
+TEMP_DIRECTORY=$(mktemp -d "${CACHE_ROOT}/.Sparkle-${VERSION}.extract.XXXXXX")
+trap 'rm -rf "${TEMP_DIRECTORY}"' EXIT
+tar -xJf "${ARCHIVE}" -C "${TEMP_DIRECTORY}"
+FRESH_FRAMEWORK="${TEMP_DIRECTORY}/Sparkle.framework"
+if [[ ! -d "${FRESH_FRAMEWORK}" ]]; then
   print -u2 "Sparkle.framework is missing from the verified archive"
   exit 7
 fi
+
+# Never trust a prior extracted cache tree. The pinned archive is re-extracted
+# on every invocation, so any framework-tree tampering is replaced rather than
+# silently embedded into a signed application.
+if [[ -L "${EXTRACTED}" ]]; then
+  print -u2 "Refusing symlinked Sparkle extraction cache: ${EXTRACTED}"
+  exit 8
+fi
+rm -rf "${EXTRACTED}"
+mv "${TEMP_DIRECTORY}" "${EXTRACTED}"
+trap - EXIT
+
+FRAMEWORK="${EXTRACTED}/Sparkle.framework"
 print "${FRAMEWORK}"

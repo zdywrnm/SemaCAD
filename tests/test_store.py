@@ -8,10 +8,17 @@ import tempfile
 import unittest
 
 from semacad_core.agent_state import AgentMode, AgentRunState, ReasoningEffort
+from semacad_core.conversation import (
+    AssistantReply,
+    ConversationPhase,
+    ConversationTurnState,
+    ModelingIntent,
+)
 from semacad_core.store import (
     STORE_SCHEMA_VERSION,
     CompanionStore,
     StorePreflightResult,
+    create_store_backup,
     preflight_store,
     restore_store_backup,
 )
@@ -23,6 +30,112 @@ def open_store(root: Path, *, build_id: str = "dev") -> CompanionStore:
 
 
 class StoreTests(unittest.TestCase):
+    def test_v4_global_conversation_round_trips_with_monotonic_messages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = open_store(root)
+            try:
+                turn = ConversationTurnState.start(
+                    turn_id="turn-1",
+                    conversation_id="global",
+                    generation=0,
+                    prompt="你好 api_key=secret /Users/alice/private.FCStd",
+                    mode="normal",
+                    reasoning_effort="high",
+                )
+                store.save_conversation_turn(turn)
+                first = store.append_conversation_message(
+                    "global", turn_id=turn.turn_id, role="user", content=turn.prompt
+                )
+                answered = turn.accept_result(AssistantReply("你好，我可以讲解 CAD。"))
+                store.save_conversation_turn(answered)
+                second = store.append_conversation_message(
+                    "global",
+                    turn_id=turn.turn_id,
+                    role="assistant",
+                    content=answered.result.message,
+                )
+                self.assertEqual((first.sequence, second.sequence), (1, 2))
+                self.assertEqual(store.latest_conversation_thread().conversation_id, "global")
+                messages = store.list_conversation_messages("global")
+                self.assertEqual([item.role for item in messages], ["user", "assistant"])
+                self.assertNotIn("secret", messages[0].content)
+                self.assertNotIn("/Users/alice", messages[0].content)
+                restored = store.load_conversation_turn_states("global")
+                self.assertEqual(restored, (answered,))
+                encoded = (root / "metadata.sqlite").read_bytes()
+                self.assertNotIn(b"reasoning_content", encoded)
+                self.assertNotIn(b"approval_token", encoded)
+            finally:
+                store.close()
+
+    def test_stale_routing_turn_is_cancelled_without_promotion_on_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = open_store(Path(directory))
+            try:
+                turn = ConversationTurnState.start(
+                    turn_id="routing",
+                    conversation_id="global",
+                    generation=8,
+                    prompt="创建一个零件",
+                    mode="plan",
+                    reasoning_effort="max",
+                ).accept_result(ModelingIntent("创建一个零件"))
+                store.save_conversation_turn(turn)
+                self.assertEqual(store.cancel_stale_routing_turns("global"), 1)
+                restored = store.load_conversation_turn_states("global")[0]
+                self.assertEqual(restored.phase, ConversationPhase.CANCELLED)
+                self.assertIsNone(restored.source_agent_task_id)
+            finally:
+                store.close()
+
+    def test_manual_backup_is_wal_consistent_and_has_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = open_store(root, build_id="manual-test")
+            store.ensure_conversation_thread("global")
+            backup = create_store_backup(root, build_id="manual-test")
+            try:
+                self.assertTrue(backup.is_file())
+                self.assertEqual(backup.stat().st_mode & 0o777, 0o400)
+                manifest = json.loads(backup.with_suffix(".manifest.json").read_bytes())
+                self.assertEqual(manifest["type"], "manual")
+                copy = sqlite3.connect(backup)
+                self.assertEqual(
+                    copy.execute("SELECT conversation_id FROM conversation_threads").fetchone()[0],
+                    "global",
+                )
+                copy.close()
+            finally:
+                store.close()
+
+    def test_v3_database_is_backed_up_before_v4_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "metadata.sqlite"
+            connection = sqlite3.connect(database)
+            connection.row_factory = sqlite3.Row
+            CompanionStore._ensure_v3_schema(connection)
+            connection.execute("PRAGMA user_version = 3")
+            connection.commit()
+            connection.close()
+            preflight = preflight_store(root, build_id="v3-to-v4")
+            self.assertEqual(preflight.source_schema, 3)
+            self.assertTrue(preflight.backup_path.is_file())
+            migrated = sqlite3.connect(database)
+            tables = {
+                row[0]
+                for row in migrated.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertTrue(
+                {"conversation_threads", "conversation_turns", "conversation_messages"}
+                <= tables
+            )
+            self.assertEqual(migrated.execute("PRAGMA user_version").fetchone()[0], 4)
+            migrated.close()
+
     def test_conversation_can_be_saved_disabled_and_cleared(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = open_store(Path(directory))
@@ -210,7 +323,10 @@ class StoreTests(unittest.TestCase):
             preserved.close()
             restored = sqlite3.connect(root / "metadata.sqlite")
             self.assertEqual(restored.execute("SELECT value FROM marker").fetchone()[0], "old")
-            self.assertEqual(restored.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(
+                restored.execute("PRAGMA user_version").fetchone()[0],
+                STORE_SCHEMA_VERSION,
+            )
             restored.close()
 
     def test_retention_keeps_twenty_confirmed_commits_and_all_pinned_checkpoints(self) -> None:

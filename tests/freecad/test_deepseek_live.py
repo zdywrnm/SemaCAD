@@ -47,7 +47,7 @@ def provider_context(task_id: str, document_id: str) -> dict[str, object]:
     }
 
 
-def clarification_case(client: AgentRuntimeClient) -> tuple[str, int, int]:
+def clarification_case(client: AgentRuntimeClient) -> tuple[str, int]:
     task_id = "deepseek-live-clarification"
     result = client.request(
         "provider.plan",
@@ -58,7 +58,6 @@ def clarification_case(client: AgentRuntimeClient) -> tuple[str, int, int]:
                 "不要猜测，先提出澄清问题。"
             ),
             "context": provider_context(task_id, "deepseek-live-clarification-document"),
-            "messages": [],
             "thinking": True,
         },
         timeout_seconds=90.0,
@@ -68,18 +67,10 @@ def clarification_case(client: AgentRuntimeClient) -> tuple[str, int, int]:
     assert plan.proposed_operations == ()
     assert plan.clarification_questions
     assert result["model"] == "deepseek-v4-flash"
-    assistant = result["assistantMessage"]
-    assert isinstance(assistant.get("reasoning_content"), str)
-    assert assistant["reasoning_content"]
-    continuation = result["continuationMessages"]
-    assert isinstance(continuation, list) and continuation
-    assert any(
-        item.get("role") == "assistant" and item.get("reasoning_content")
-        for item in continuation
-    )
-    tool_rounds = sum(item.get("role") == "tool" for item in continuation)
-    assert tool_rounds
-    return result["model"], len(plan.clarification_questions), tool_rounds
+    assert "assistantMessage" not in result
+    assert "continuationMessages" not in result
+    assert "reasoning_content" not in repr(result)
+    return result["model"], len(plan.clarification_questions)
 
 
 def positive_shadow_case(client: AgentRuntimeClient, root: Path) -> tuple[int, str]:
@@ -105,7 +96,6 @@ def positive_shadow_case(client: AgentRuntimeClient, root: Path) -> tuple[int, s
                     "所有尺寸使用 length 物理维度和 SI 十进制定点字符串。信息完整，不要再提问。"
                 ),
                 "context": provider_context(task_id, document_id),
-                "messages": [],
                 "thinking": True,
             },
             timeout_seconds=180.0,
@@ -149,11 +139,11 @@ def main() -> None:
         try:
             status = client.request("credential.status", {"provider": "deepseek"})
             assert status == {"provider": "deepseek", "configured": True}
-            model, questions, tool_rounds = clarification_case(client)
+            model, questions = clarification_case(client)
             operations, fingerprint = positive_shadow_case(client, Path(temporary))
             print(
                 "SEMACAD_DEEPSEEK_LIVE_OK "
-                f"model={model} questions={questions} toolRounds={tool_rounds} "
+                f"model={model} questions={questions} "
                 f"positiveOperations={operations} shadowFingerprint={fingerprint[:12]}"
             )
         finally:

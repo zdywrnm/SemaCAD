@@ -397,6 +397,7 @@ class AgentDock(QtWidgets.QDockWidget):
         super().__init__("Sema Agent", parent)
         self.controller = controller
         self.current_state = None
+        self._agent_enabled = True
         self.setObjectName("SemaCADAgentDock")
         self.setAllowedAreas(QtCore.Qt.LeftDockWidgetArea | QtCore.Qt.RightDockWidgetArea)
         self.setMinimumWidth(360)
@@ -544,13 +545,48 @@ class AgentDock(QtWidgets.QDockWidget):
         doc = App.ActiveDocument
         if doc is None:
             self.document_label.setText("未打开文档")
-            self.send_button.setEnabled(False)
         else:
-            dirty = "未保存" if getattr(doc, "Touched", False) else "已打开"
+            gui_document = Gui.getDocument(doc.Name)
+            dirty = "未保存" if bool(getattr(gui_document, "Modified", False)) else "已打开"
             self.document_label.setText(f"{doc.Label} · {dirty}")
-            self.send_button.setEnabled(True)
+        self.send_button.setEnabled(self._agent_enabled)
+
+    def restore_conversation(self, messages) -> None:
+        for message in messages:
+            if message.role == "user":
+                self.append_timeline("你", message.content, kind="user")
+            elif message.role == "assistant":
+                self.append_timeline("", message.content, kind="assistant")
+
+    def reset_timeline(self) -> None:
+        for index in range(self.timeline_layout.count() - 1, -1, -1):
+            item = self.timeline_layout.itemAt(index)
+            widget = item.widget()
+            if widget is None or widget is self.plan_card:
+                continue
+            self.timeline_layout.removeWidget(widget)
+            widget.deleteLater()
+        self.clear_document_card()
+
+    def clear_document_card(self) -> None:
+        self.current_state = None
+        self.plan_card.setVisible(False)
+        self.feedback.setVisible(False)
+        self.feedback_submit.setVisible(False)
+
+    def show_restored_result(self, state, message: str) -> None:
+        self.current_state = state
+        self.plan_card.setVisible(True)
+        self.card_stage.setText("已执行")
+        self.card_summary.setText(state.preview_summary or "建模运行已完成")
+        self.card_details.setText("")
+        self.card_status.setText(message)
+        self.card_primary.setEnabled(False)
+        self.revise_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
 
     def disable_agent(self, reason: str) -> None:
+        self._agent_enabled = False
         self.send_button.setEnabled(False)
         self.prompt.setEnabled(False)
         self.append_timeline("Agent 已停用", reason, kind="error")
@@ -563,7 +599,7 @@ class AgentDock(QtWidgets.QDockWidget):
         self.prompt.clear()
         self.controller.submit(
             text,
-            "plan" if self.plan_mode_button.isChecked() else "direct",
+            "plan" if self.plan_mode_button.isChecked() else "normal",
             str(self.reasoning.currentData()),
             self,
         )
@@ -615,7 +651,7 @@ class AgentDock(QtWidgets.QDockWidget):
             self.controller.cancel_run(self.current_state.task_id, self)
 
     def set_busy(self, busy: bool, label: str = "正在生成计划…") -> None:
-        self.send_button.setEnabled(not busy and App.ActiveDocument is not None)
+        self.send_button.setEnabled(not busy and self._agent_enabled)
         self.send_button.setText("…" if busy else "↑")
         self.send_button.setToolTip("正在处理，请稍候" if busy else "发送消息")
         if busy and self.plan_card.isVisible():
@@ -633,7 +669,10 @@ class AgentDock(QtWidgets.QDockWidget):
         body.setObjectName("SemaAgentTimelineBody")
         body.setWordWrap(True)
         body.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        item_layout.addWidget(heading)
+        if title:
+            item_layout.addWidget(heading)
+        else:
+            heading.deleteLater()
         item_layout.addWidget(body)
         self.timeline_layout.insertWidget(self.timeline_layout.count() - 1, item)
         QtCore.QTimer.singleShot(
@@ -649,6 +688,15 @@ class AgentDock(QtWidgets.QDockWidget):
 
     def show_error(self, message: str) -> None:
         self.append_timeline("Sema Agent", message, kind="error")
+
+    def show_assistant_reply(self, message: str, *, elapsed_ms: int | None = None) -> None:
+        if elapsed_ms is not None:
+            self.append_timeline(
+                f"Thinking · {elapsed_ms / 1000:.1f}s",
+                "已完成对话路由",
+                kind="thinking",
+            )
+        self.append_timeline("", message, kind="assistant")
 
     def show_candidate_plan(self, plan, model: str, state=None) -> None:
         self.current_state = state or self.current_state

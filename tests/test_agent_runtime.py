@@ -10,11 +10,13 @@ from semacad_agent.providers import (
     DeepSeekProvider,
     PreviewMockProvider,
     ProviderReply,
+    TurnReply,
     _readonly_result,
     operation_contract,
 )
 from semacad_agent.runtime import AgentRuntimeService
 from semacad_core.errors import ErrorCode, SemaError
+from semacad_core.conversation import AppHelpContext, AssistantReply, ModelingIntent
 from semacad_core.protocol import CandidatePlan, ProviderContext, SCHEMA_VERSION, SemaRef
 
 
@@ -27,6 +29,15 @@ def context() -> ProviderContext:
         bound_refs=(),
         capabilities=("query_snapshot",),
         disclosure_categories=("object.identity",),
+    )
+
+
+def app_help() -> AppHelpContext:
+    return AppHelpContext(
+        app_version="0.2.0 Beta 1",
+        locale="zh-CN",
+        capabilities=("回答 semaCAD 使用问题", "讲解 CAD 建模方法"),
+        safety_rules=("只有明确建模请求才进入本地试算", "确认前不修改文档"),
     )
 
 
@@ -107,6 +118,10 @@ class FakeProvider:
             clarification_questions=("凸台高度是多少？",),
         )
         return ProviderReply(plan, {"role": "assistant", "reasoning_content": "private"}, "fake", ())
+
+    def turn(self, **params: object) -> TurnReply:
+        self.params = params
+        return TurnReply(AssistantReply("你好，我可以回答 semaCAD 和 CAD 使用问题。"), "fake")
 
 
 class FakeHttpResponse:
@@ -217,6 +232,53 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(result["candidatePlan"]["taskId"], "task-1")
         self.assertEqual(result["candidatePlan"]["clarificationQuestions"], ["凸台高度是多少？"])
         self.assertEqual(provider.params["reasoning_effort"], "high")
+        self.assertNotIn("assistantMessage", result)
+        self.assertNotIn("continuationMessages", result)
+        self.assertNotIn("reasoning_content", repr(result))
+
+    def test_provider_turn_returns_only_strict_visible_result(self) -> None:
+        provider = FakeProvider()
+        service = AgentRuntimeService(
+            MemoryCredentialStore({"deepseek": "secret"}),
+            {"deepseek": provider},
+        )
+        result = service.dispatch(
+            "provider.turn",
+            {
+                "provider": "deepseek",
+                "prompt": "你好",
+                "history": [{"role": "user", "content": "你能做什么？"}],
+                "appHelpContext": app_help().to_dict(),
+                "reasoningEffort": "high",
+            },
+        )
+        self.assertEqual(result["result"]["kind"], "assistant_reply")
+        self.assertNotIn("reasoning", repr(result).lower())
+        self.assertNotIn("context", provider.params)
+        self.assertNotIn("tools", provider.params)
+
+    def test_provider_turn_rejects_cad_context_unknown_effort_and_unknown_fields(self) -> None:
+        provider = FakeProvider()
+        service = AgentRuntimeService(
+            MemoryCredentialStore({"deepseek": "secret"}),
+            {"deepseek": provider},
+        )
+        base = {
+            "provider": "deepseek",
+            "prompt": "如何创建孔？",
+            "history": [],
+            "appHelpContext": app_help().to_dict(),
+            "reasoningEffort": "high",
+        }
+        for addition in (
+            {"context": context().to_dict()},
+            {"operationSchema": {}},
+            {"reasoningEffort": "xhigh"},
+        ):
+            with self.assertRaises(SemaError) as caught:
+                service.dispatch("provider.turn", {**base, **addition})
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
+        self.assertEqual(provider.params, {})
 
     def test_provider_plan_accepts_only_documented_flash_efforts(self) -> None:
         provider = FakeProvider()
@@ -330,6 +392,79 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(captured["body"]["thinking"], {"type": "enabled"})
         self.assertEqual(captured["body"]["reasoning_effort"], "high")
         self.assertEqual(captured["timeout"], 90.0)
+
+    def test_deepseek_turn_discards_reasoning_and_has_no_cad_tools(self) -> None:
+        raw = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "reasoning_content": "private-conversation-reasoning",
+                        "tool_calls": [
+                            {
+                                "id": "reply-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "reply_to_user",
+                                    "arguments": json.dumps({"message": "你好！有什么可以帮你？"}),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+        captured: dict[str, object] = {}
+
+        def opener(req, timeout):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeHttpResponse(raw)
+
+        reply = DeepSeekProvider(opener=opener).turn(
+            api_key="secret",
+            prompt="你好",
+            app_help_context=app_help(),
+            messages=[{"role": "assistant", "content": "欢迎使用 semaCAD"}],
+            reasoning_effort="max",
+        )
+        self.assertIsInstance(reply.result, AssistantReply)
+        self.assertNotIn("private-conversation-reasoning", repr(reply))
+        body = captured["body"]
+        self.assertEqual(body["thinking"], {"type": "enabled"})
+        self.assertEqual(body["reasoning_effort"], "max")
+        tool_names = {item["function"]["name"] for item in body["tools"]}
+        self.assertEqual(
+            tool_names,
+            {"reply_to_user", "ask_clarification", "promote_modeling_intent"},
+        )
+        encoded = json.dumps(body, ensure_ascii=False)
+        self.assertNotIn("providerContext", encoded)
+        self.assertNotIn("create_body", encoded)
+        self.assertNotIn("inspect_document", encoded)
+
+    def test_deepseek_turn_can_promote_only_through_typed_tool(self) -> None:
+        raw = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "private",
+                "tool_calls": [{
+                    "id": "model-1",
+                    "type": "function",
+                    "function": {
+                        "name": "promote_modeling_intent",
+                        "arguments": json.dumps({"normalizedPrompt": "创建直径 80 mm 的圆盘"}),
+                    },
+                }],
+            }}]
+        }
+        reply = DeepSeekProvider(opener=lambda *_args, **_kwargs: FakeHttpResponse(raw)).turn(
+            api_key="secret",
+            prompt="请在当前文档创建一个直径 80 mm 的圆盘",
+            app_help_context=app_help(),
+            reasoning_effort="low",
+        )
+        self.assertIsInstance(reply.result, ModelingIntent)
+        self.assertEqual(reply.result.normalized_prompt, "创建直径 80 mm 的圆盘")
 
     def test_deepseek_transmits_each_supported_reasoning_effort(self) -> None:
         raw = {

@@ -20,10 +20,19 @@ from .agent_state import (
     sanitize_agent_message,
 )
 from .canonical import canonical_bytes
-from .protocol import CommitResult, OperationManifest
+from .conversation import (
+    AssistantReply,
+    Clarification,
+    ConversationPhase,
+    ConversationTurnState,
+    InteractionMode,
+    ModelingIntent,
+    sanitize_visible_message,
+)
+from .protocol import CandidatePlan, CommitResult, OperationManifest
 
 
-STORE_SCHEMA_VERSION = 3
+STORE_SCHEMA_VERSION = 4
 _SAFE_BUILD_ID = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 
@@ -57,12 +66,17 @@ class AgentRunRecord:
     document_instance_id: str
     base_revision: int
     generation: int
+    candidate_revision: int
+    provider_revision: int
+    harness_revision: int
+    auto_replan_count: int
     mode: AgentMode
     reasoning_effort: ReasoningEffort
     phase: AgentPhase
     prompt: str
     plan: Mapping[str, Any] | None
     preview_summary: str | None
+    preview_hash: str | None
     created_at: int
     updated_at: int
 
@@ -75,6 +89,41 @@ class AgentEventRecord:
     event_type: str
     message: str
     elapsed_ms: int | None
+    created_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationThreadRecord:
+    conversation_id: str
+    enabled: bool
+    created_at: int
+    updated_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationTurnRecord:
+    turn_id: str
+    conversation_id: str
+    generation: int
+    mode: InteractionMode
+    reasoning_effort: ReasoningEffort
+    phase: ConversationPhase
+    prompt: str
+    document_instance_hint: str | None
+    source_agent_task_id: str | None
+    result_kind: str | None
+    result_text: str | None
+    created_at: int
+    updated_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationMessageRecord:
+    conversation_id: str
+    sequence: int
+    turn_id: str | None
+    role: str
+    content: str
     created_at: int
 
 
@@ -233,6 +282,51 @@ def preflight_store(root: Path, *, build_id: str) -> StorePreflightResult:
     )
 
 
+def create_store_backup(root: Path, *, build_id: str) -> Path:
+    """Create a user-requested WAL-consistent Store backup plus integrity manifest."""
+
+    checked_build = _validate_build_id(build_id)
+    database_path = root / "metadata.sqlite"
+    if not database_path.is_file():
+        raise FileNotFoundError("Companion Store database does not exist")
+    backup_root = root / "backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    os.chmod(backup_root, 0o700)
+    source_schema = _database_schema(database_path)
+    timestamp = time.time_ns()
+    destination = backup_root / (
+        f"metadata.manual.{checked_build}.{timestamp}.schema-{source_schema}.sqlite"
+    )
+    integrity = _sqlite_backup(database_path, destination)
+    digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+    manifest_path = destination.with_suffix(".manifest.json")
+    temporary = manifest_path.with_name(f".{manifest_path.name}.{timestamp}.tmp")
+    temporary.write_bytes(
+        canonical_bytes(
+            {
+                "backup": destination.name,
+                "buildId": checked_build,
+                "createdAt": int(time.time()),
+                "databaseSha256": digest,
+                "integrityResult": integrity,
+                "sourceSchema": source_schema,
+                "targetSchema": STORE_SCHEMA_VERSION,
+                "type": "manual",
+            }
+        )
+    )
+    with temporary.open("rb") as handle:
+        os.fsync(handle.fileno())
+    os.chmod(temporary, 0o400)
+    os.replace(temporary, manifest_path)
+    directory_fd = os.open(backup_root, os.O_RDONLY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+    return destination
+
+
 def restore_store_backup(root: Path, backup_path: Path, *, build_id: str) -> Path:
     """Atomically restore a compatible backup after preserving the current database."""
 
@@ -271,6 +365,23 @@ def restore_store_backup(root: Path, backup_path: Path, *, build_id: str) -> Pat
     try:
         _sqlite_backup(candidate, replacement)
         os.chmod(replacement, 0o600)
+        # Migrate and validate the replacement in isolation. The active database
+        # remains byte-for-byte unchanged if compatibility migration fails.
+        _migrate_database(replacement)
+        replacement_validation = sqlite3.connect(
+            f"file:{replacement}?mode=ro", uri=True
+        )
+        try:
+            replacement_integrity = str(
+                replacement_validation.execute("PRAGMA integrity_check").fetchone()[0]
+            )
+            replacement_schema = int(
+                replacement_validation.execute("PRAGMA user_version").fetchone()[0]
+            )
+        finally:
+            replacement_validation.close()
+        if replacement_integrity.lower() != "ok" or replacement_schema != STORE_SCHEMA_VERSION:
+            raise RuntimeError("Companion Store restored database validation failed")
         os.replace(replacement, database_path)
         for suffix in ("-wal", "-shm"):
             Path(f"{database_path}{suffix}").unlink(missing_ok=True)
@@ -348,6 +459,9 @@ class CompanionStore:
                 CompanionStore._ensure_v3_schema(connection)
                 CompanionStore._migrate_legacy_conversations(connection)
                 current = 3
+            if current < 4:
+                CompanionStore._ensure_v4_schema(connection)
+                current = 4
             connection.execute(f"PRAGMA user_version = {STORE_SCHEMA_VERSION}")
             connection.execute("COMMIT")
         except Exception:
@@ -461,6 +575,88 @@ class CompanionStore:
             """
             CREATE INDEX IF NOT EXISTS agent_events_task_sequence
             ON agent_events(task_id, sequence)
+            """,
+        )
+        for statement in statements:
+            connection.execute(statement)
+
+    @staticmethod
+    def _ensure_v4_schema(connection: sqlite3.Connection) -> None:
+        CompanionStore._ensure_v3_schema(connection)
+        agent_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(agent_runs)")
+        }
+        additions = (
+            ("candidate_revision", "INTEGER NOT NULL DEFAULT 0"),
+            ("provider_revision", "INTEGER NOT NULL DEFAULT 0"),
+            ("harness_revision", "INTEGER NOT NULL DEFAULT 0"),
+            ("auto_replan_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("preview_hash", "TEXT"),
+        )
+        for name, declaration in additions:
+            if name not in agent_columns:
+                connection.execute(f"ALTER TABLE agent_runs ADD COLUMN {name} {declaration}")
+        statements = (
+            """
+            CREATE TABLE IF NOT EXISTS conversation_threads (
+                conversation_id TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS conversation_turns (
+                turn_id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                generation INTEGER NOT NULL CHECK(generation >= 0),
+                mode TEXT NOT NULL CHECK(mode IN ('normal', 'plan')),
+                reasoning_effort TEXT NOT NULL CHECK(reasoning_effort IN ('low', 'high', 'max')),
+                phase TEXT NOT NULL CHECK(phase IN (
+                    'ROUTING', 'CLARIFICATION_REQUIRED', 'ANSWERED',
+                    'PROMOTED', 'BLOCKED', 'CANCELLED'
+                )),
+                prompt TEXT NOT NULL CHECK(length(prompt) BETWEEN 1 AND 16384),
+                document_instance_hint TEXT,
+                source_agent_task_id TEXT,
+                result_kind TEXT CHECK(result_kind IS NULL OR result_kind IN (
+                    'assistant_reply', 'clarification', 'modeling_intent'
+                )),
+                result_text TEXT CHECK(result_text IS NULL OR length(result_text) BETWEEN 1 AND 16384),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                FOREIGN KEY(conversation_id) REFERENCES conversation_threads(conversation_id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(source_agent_task_id) REFERENCES agent_runs(task_id)
+                    ON DELETE SET NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS conversation_messages (
+                conversation_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL CHECK(sequence >= 1),
+                turn_id TEXT,
+                role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 16384),
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY(conversation_id, sequence),
+                FOREIGN KEY(conversation_id) REFERENCES conversation_threads(conversation_id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(turn_id) REFERENCES conversation_turns(turn_id)
+                    ON DELETE SET NULL
+            )
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS conversation_turns_thread_generation
+            ON conversation_turns(conversation_id, generation, created_at)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS conversation_turns_document_updated
+            ON conversation_turns(document_instance_hint, updated_at DESC)
+            """,
+            """
+            CREATE INDEX IF NOT EXISTS conversation_messages_thread_sequence
+            ON conversation_messages(conversation_id, sequence)
             """,
         )
         for statement in statements:
@@ -834,19 +1030,26 @@ class CompanionStore:
                 """
                 INSERT INTO agent_runs(
                     task_id, document_instance_id, base_revision, generation,
+                    candidate_revision, provider_revision, harness_revision,
+                    auto_replan_count,
                     mode, reasoning_effort, phase, prompt, plan_json,
-                    preview_summary, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    preview_summary, preview_hash, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     document_instance_id = excluded.document_instance_id,
                     base_revision = excluded.base_revision,
                     generation = excluded.generation,
+                    candidate_revision = excluded.candidate_revision,
+                    provider_revision = excluded.provider_revision,
+                    harness_revision = excluded.harness_revision,
+                    auto_replan_count = excluded.auto_replan_count,
                     mode = excluded.mode,
                     reasoning_effort = excluded.reasoning_effort,
                     phase = excluded.phase,
                     prompt = excluded.prompt,
                     plan_json = excluded.plan_json,
                     preview_summary = excluded.preview_summary,
+                    preview_hash = excluded.preview_hash,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -854,12 +1057,17 @@ class CompanionStore:
                     state.document_instance_id,
                     state.base_revision,
                     state.generation,
+                    state.candidate_revision,
+                    state.provider_revision,
+                    state.harness_revision,
+                    state.auto_replan_count,
                     state.mode.value,
                     state.reasoning_effort.value,
                     state.phase.value,
                     prompt,
                     plan_payload,
                     preview_summary,
+                    state.preview_hash,
                     now,
                     now,
                 ),
@@ -895,6 +1103,41 @@ class CompanionStore:
         ).fetchone()
         return self._row_to_agent_run(row) if row is not None else None
 
+    def load_agent_run_state(self, task_id: str) -> AgentRunState | None:
+        record = self.get_agent_run(task_id)
+        if record is None:
+            return None
+        events = tuple(
+            SafeAgentEvent(
+                sequence=item.sequence,
+                generation=item.generation,
+                event_type=item.event_type,
+                message=item.message,
+                elapsed_ms=item.elapsed_ms,
+            )
+            for item in self.list_agent_events(task_id)
+        )
+        return AgentRunState(
+            task_id=record.task_id,
+            document_instance_id=record.document_instance_id,
+            base_revision=record.base_revision,
+            prompt=record.prompt,
+            mode=record.mode,
+            reasoning_effort=record.reasoning_effort,
+            phase=record.phase,
+            generation=record.generation,
+            candidate_revision=record.candidate_revision,
+            provider_revision=record.provider_revision,
+            harness_revision=record.harness_revision,
+            auto_replan_count=record.auto_replan_count,
+            candidate_plan=(
+                CandidatePlan.from_dict(record.plan) if record.plan is not None else None
+            ),
+            preview_hash=record.preview_hash,
+            preview_summary=record.preview_summary,
+            events=events,
+        )
+
     def list_agent_runs(self, document_instance_id: str) -> tuple[AgentRunRecord, ...]:
         rows = self._connection.execute(
             """
@@ -923,6 +1166,249 @@ class CompanionStore:
             for row in rows
         )
 
+    def ensure_conversation_thread(
+        self,
+        conversation_id: str,
+        *,
+        enabled: bool = True,
+    ) -> ConversationThreadRecord:
+        if not conversation_id:
+            raise ValueError("conversation_id must not be empty")
+        now = int(time.time())
+        self._connection.execute(
+            """
+            INSERT INTO conversation_threads(
+                conversation_id, enabled, created_at, updated_at
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(conversation_id) DO UPDATE SET
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at
+            """,
+            (conversation_id, 1 if enabled else 0, now, now),
+        )
+        row = self._connection.execute(
+            "SELECT * FROM conversation_threads WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        return self._row_to_conversation_thread(row)
+
+    def latest_conversation_thread(self) -> ConversationThreadRecord | None:
+        row = self._connection.execute(
+            """
+            SELECT * FROM conversation_threads
+            WHERE enabled = 1
+            ORDER BY updated_at DESC, created_at DESC, conversation_id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        return self._row_to_conversation_thread(row) if row is not None else None
+
+    def save_conversation_turn(self, state: ConversationTurnState) -> None:
+        prompt = sanitize_visible_message(state.prompt)
+        if not prompt:
+            raise ValueError("conversation prompt must not be empty")
+        result_kind: str | None = None
+        result_text: str | None = None
+        if isinstance(state.result, AssistantReply):
+            result_kind, result_text = "assistant_reply", state.result.message
+        elif isinstance(state.result, Clarification):
+            result_kind, result_text = "clarification", state.result.question
+        elif isinstance(state.result, ModelingIntent):
+            result_kind, result_text = "modeling_intent", state.result.normalized_prompt
+        if result_text is not None:
+            result_text = sanitize_visible_message(result_text)
+        now = int(time.time())
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO conversation_threads(
+                    conversation_id, enabled, created_at, updated_at
+                ) VALUES (?, 1, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET updated_at = excluded.updated_at
+                """,
+                (state.conversation_id, now, now),
+            )
+            self._connection.execute(
+                """
+                INSERT INTO conversation_turns(
+                    turn_id, conversation_id, generation, mode, reasoning_effort,
+                    phase, prompt, document_instance_hint, source_agent_task_id,
+                    result_kind, result_text, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(turn_id) DO UPDATE SET
+                    generation = excluded.generation,
+                    mode = excluded.mode,
+                    reasoning_effort = excluded.reasoning_effort,
+                    phase = excluded.phase,
+                    prompt = excluded.prompt,
+                    document_instance_hint = excluded.document_instance_hint,
+                    source_agent_task_id = excluded.source_agent_task_id,
+                    result_kind = excluded.result_kind,
+                    result_text = excluded.result_text,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    state.turn_id,
+                    state.conversation_id,
+                    state.generation,
+                    state.mode.value,
+                    state.reasoning_effort.value,
+                    state.phase.value,
+                    prompt,
+                    state.document_instance_hint,
+                    state.source_agent_task_id,
+                    result_kind,
+                    result_text,
+                    now,
+                    now,
+                ),
+            )
+            self._connection.execute("COMMIT")
+        except Exception:
+            self._connection.execute("ROLLBACK")
+            raise
+
+    def append_conversation_message(
+        self,
+        conversation_id: str,
+        *,
+        turn_id: str | None,
+        role: str,
+        content: str,
+    ) -> ConversationMessageRecord:
+        if role not in {"user", "assistant"}:
+            raise ValueError("conversation message role must be user or assistant")
+        safe_content = sanitize_visible_message(content.strip())
+        if not safe_content:
+            raise ValueError("conversation message must not be empty")
+        now = int(time.time())
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            self._connection.execute(
+                """
+                INSERT INTO conversation_threads(
+                    conversation_id, enabled, created_at, updated_at
+                ) VALUES (?, 1, ?, ?)
+                ON CONFLICT(conversation_id) DO UPDATE SET updated_at = excluded.updated_at
+                """,
+                (conversation_id, now, now),
+            )
+            sequence = int(
+                self._connection.execute(
+                    """
+                    SELECT COALESCE(MAX(sequence), 0) + 1
+                    FROM conversation_messages WHERE conversation_id = ?
+                    """,
+                    (conversation_id,),
+                ).fetchone()[0]
+            )
+            self._connection.execute(
+                """
+                INSERT INTO conversation_messages(
+                    conversation_id, sequence, turn_id, role, content, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (conversation_id, sequence, turn_id, role, safe_content, now),
+            )
+            self._connection.execute("COMMIT")
+        except Exception:
+            self._connection.execute("ROLLBACK")
+            raise
+        return ConversationMessageRecord(
+            conversation_id,
+            sequence,
+            turn_id,
+            role,
+            safe_content,
+            now,
+        )
+
+    def list_conversation_messages(
+        self,
+        conversation_id: str,
+    ) -> tuple[ConversationMessageRecord, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM conversation_messages
+            WHERE conversation_id = ? ORDER BY sequence
+            """,
+            (conversation_id,),
+        ).fetchall()
+        return tuple(
+            ConversationMessageRecord(
+                conversation_id=str(row["conversation_id"]),
+                sequence=int(row["sequence"]),
+                turn_id=(str(row["turn_id"]) if row["turn_id"] else None),
+                role=str(row["role"]),
+                content=str(row["content"]),
+                created_at=int(row["created_at"]),
+            )
+            for row in rows
+        )
+
+    def list_conversation_turns(
+        self,
+        conversation_id: str,
+    ) -> tuple[ConversationTurnRecord, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT * FROM conversation_turns
+            WHERE conversation_id = ?
+            ORDER BY generation, created_at, turn_id
+            """,
+            (conversation_id,),
+        ).fetchall()
+        return tuple(self._row_to_conversation_turn(row) for row in rows)
+
+    def load_conversation_turn_states(
+        self,
+        conversation_id: str,
+    ) -> tuple[ConversationTurnState, ...]:
+        states: list[ConversationTurnState] = []
+        for record in self.list_conversation_turns(conversation_id):
+            result = None
+            if record.result_kind == "assistant_reply" and record.result_text:
+                result = AssistantReply(record.result_text)
+            elif record.result_kind == "clarification" and record.result_text:
+                result = Clarification(record.result_text)
+            elif record.result_kind == "modeling_intent" and record.result_text:
+                result = ModelingIntent(record.result_text)
+            states.append(
+                ConversationTurnState(
+                    turn_id=record.turn_id,
+                    conversation_id=record.conversation_id,
+                    generation=record.generation,
+                    prompt=record.prompt,
+                    mode=record.mode,
+                    reasoning_effort=record.reasoning_effort,
+                    phase=record.phase,
+                    document_instance_hint=record.document_instance_hint,
+                    source_agent_task_id=record.source_agent_task_id,
+                    result=result,
+                )
+            )
+        return tuple(states)
+
+    def cancel_stale_routing_turns(self, conversation_id: str | None = None) -> int:
+        if conversation_id is None:
+            cursor = self._connection.execute(
+                """
+                UPDATE conversation_turns SET phase = 'CANCELLED', updated_at = ?
+                WHERE phase = 'ROUTING'
+                """,
+                (int(time.time()),),
+            )
+        else:
+            cursor = self._connection.execute(
+                """
+                UPDATE conversation_turns SET phase = 'CANCELLED', updated_at = ?
+                WHERE conversation_id = ? AND phase = 'ROUTING'
+                """,
+                (int(time.time()), conversation_id),
+            )
+        return int(cursor.rowcount)
+
     def save_conversation(
         self,
         document_instance_id: str,
@@ -930,6 +1416,7 @@ class CompanionStore:
         *,
         enabled: bool = True,
     ) -> None:
+        """Legacy v2 audit table writer; new chat code must use the v4 APIs above."""
         payload = canonical_bytes(dict(state))
         self._connection.execute(
             """
@@ -1003,12 +1490,52 @@ class CompanionStore:
             document_instance_id=str(row["document_instance_id"]),
             base_revision=int(row["base_revision"]),
             generation=int(row["generation"]),
+            candidate_revision=int(row["candidate_revision"]),
+            provider_revision=int(row["provider_revision"]),
+            harness_revision=int(row["harness_revision"]),
+            auto_replan_count=int(row["auto_replan_count"]),
             mode=AgentMode(str(row["mode"])),
             reasoning_effort=ReasoningEffort(str(row["reasoning_effort"])),
             phase=AgentPhase(str(row["phase"])),
             prompt=str(row["prompt"]),
             plan=(json.loads(row["plan_json"]) if row["plan_json"] else None),
             preview_summary=(str(row["preview_summary"]) if row["preview_summary"] else None),
+            preview_hash=(str(row["preview_hash"]) if row["preview_hash"] else None),
+            created_at=int(row["created_at"]),
+            updated_at=int(row["updated_at"]),
+        )
+
+    @staticmethod
+    def _row_to_conversation_thread(row: sqlite3.Row) -> ConversationThreadRecord:
+        return ConversationThreadRecord(
+            conversation_id=str(row["conversation_id"]),
+            enabled=bool(row["enabled"]),
+            created_at=int(row["created_at"]),
+            updated_at=int(row["updated_at"]),
+        )
+
+    @staticmethod
+    def _row_to_conversation_turn(row: sqlite3.Row) -> ConversationTurnRecord:
+        return ConversationTurnRecord(
+            turn_id=str(row["turn_id"]),
+            conversation_id=str(row["conversation_id"]),
+            generation=int(row["generation"]),
+            mode=InteractionMode(str(row["mode"])),
+            reasoning_effort=ReasoningEffort(str(row["reasoning_effort"])),
+            phase=ConversationPhase(str(row["phase"])),
+            prompt=str(row["prompt"]),
+            document_instance_hint=(
+                str(row["document_instance_hint"])
+                if row["document_instance_hint"]
+                else None
+            ),
+            source_agent_task_id=(
+                str(row["source_agent_task_id"])
+                if row["source_agent_task_id"]
+                else None
+            ),
+            result_kind=(str(row["result_kind"]) if row["result_kind"] else None),
+            result_text=(str(row["result_text"]) if row["result_text"] else None),
             created_at=int(row["created_at"]),
             updated_at=int(row["updated_at"]),
         )

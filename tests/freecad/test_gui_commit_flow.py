@@ -265,7 +265,6 @@ def main() -> None:
         snapshot=snapshot,
         provider_context=revision_context,
         original_prompt="创建零件",
-        continuation=[],
     )
     revision_state = controller.agent.submit(
         "创建零件",

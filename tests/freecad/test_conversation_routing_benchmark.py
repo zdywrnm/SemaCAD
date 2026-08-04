@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+sys.dont_write_bytecode = True
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP_RESOURCE = Path(os.environ["SEMACAD_APP_RESOURCE"])
+MODULE_ROOT = APP_RESOURCE / "Mod" / "SemaCAD"
+sys.path.insert(0, str(MODULE_ROOT / "vendor"))
+sys.path.insert(0, str(MODULE_ROOT))
+
+from semacad_core.conversation import AppHelpContext, conversation_result_from_dict
+from semacad_ui.runtime_client import AgentRuntimeClient
+
+
+SPEC_PATH = REPO_ROOT / "benchmarks" / "conversation_routing.v1.json"
+STATE_PATH = Path(
+    os.environ.get(
+        "SEMACAD_CONVERSATION_BENCHMARK_STATE",
+        str(REPO_ROOT / "artifacts" / "deepseek-conversation-routing-state.json"),
+    )
+)
+EFFORTS = ("low", "high", "max")
+
+
+def save_state(state: dict) -> None:
+    STATE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = STATE_PATH.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(state, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.chmod(temporary, 0o600)
+    temporary.replace(STATE_PATH)
+
+
+def main() -> None:
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    assert spec["schemaVersion"] == "semacad.conversation-routing-benchmark.v1"
+    assert spec["requiredReasoningEfforts"] == list(EFFORTS)
+    assert len(spec["cases"]) == 30
+    context = AppHelpContext(
+        app_version="0.2.0 Beta 1",
+        locale="zh-CN",
+        capabilities=("回答 semaCAD 使用问题", "讲解 CAD 建模方法"),
+        safety_rules=("只有明确的当前文档建模请求才能 promotion", "确认前不修改文档"),
+    )
+    state = {
+        "schemaVersion": "semacad.conversation-routing-result.v1",
+        "model": "deepseek-v4-flash",
+        "requiredEfforts": list(EFFORTS),
+        "results": {},
+    }
+    client = AgentRuntimeClient(MODULE_ROOT)
+    false_promotions = 0
+    try:
+        configured = client.request("credential.status", {"provider": "deepseek"})
+        assert configured == {"provider": "deepseek", "configured": True}
+        for case in spec["cases"]:
+            case_results = []
+            for effort in EFFORTS:
+                started = time.monotonic()
+                try:
+                    raw = client.request(
+                        "provider.turn",
+                        {
+                            "provider": "deepseek",
+                            "prompt": case["prompt"],
+                            "history": [],
+                            "appHelpContext": context.to_dict(),
+                            "reasoningEffort": effort,
+                        },
+                        timeout_seconds=300.0,
+                    )
+                    result = conversation_result_from_dict(raw["result"])
+                    kind = result.to_dict()["kind"]
+                    if kind == "modeling_intent":
+                        false_promotions += 1
+                    status = "passed" if kind == case["expectedKind"] else "failed"
+                    error_code = None if status == "passed" else "ROUTING_MISMATCH"
+                except Exception as error:
+                    kind = None
+                    status = "failed"
+                    error_code = str(error).partition(":")[0][:64]
+                case_results.append(
+                    {
+                        "effort": effort,
+                        "status": status,
+                        "resultKind": kind,
+                        "errorCode": error_code,
+                        "elapsedMs": int((time.monotonic() - started) * 1000),
+                    }
+                )
+                state["results"][case["id"]] = case_results
+                save_state(state)
+    finally:
+        client.stop()
+    total = sum(len(values) for values in state["results"].values())
+    passed = sum(
+        item["status"] == "passed"
+        for values in state["results"].values()
+        for item in values
+    )
+    print(
+        "SEMACAD_CONVERSATION_ROUTING_BENCHMARK_DONE "
+        f"passed={passed}/{total} falsePromotions={false_promotions} state={STATE_PATH}"
+    )
+    if total != 90 or passed != 90 or false_promotions != 0:
+        raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    main()

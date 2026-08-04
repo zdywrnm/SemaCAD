@@ -10,7 +10,7 @@
   <SplashInfoColor>#F1F5F5</SplashInfoColor>
   <SplashInfoPosition>535,270</SplashInfoPosition>
   <SplashWarningColor>#D9A441</SplashWarningColor>
-  <StartWorkbench>SemaCADWorkbench</StartWorkbench>
+  <StartWorkbench>PartDesignWorkbench</StartWorkbench>
   <ExeName>semaCAD</ExeName>
   <ExeVendor>semaCAD</ExeVendor>
   <ExeVersion>0.2.0</ExeVersion>

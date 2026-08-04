@@ -7,6 +7,22 @@ import unittest
 
 
 class BenchmarkCatalogTests(unittest.TestCase):
+    def test_conversation_routing_catalog_has_30_non_modeling_cases(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        catalog = json.loads(
+            (root / "benchmarks/conversation_routing.v1.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            catalog["schemaVersion"],
+            "semacad.conversation-routing-benchmark.v1",
+        )
+        self.assertEqual(catalog["requiredReasoningEfforts"], ["low", "high", "max"])
+        self.assertEqual(len(catalog["cases"]), 30)
+        self.assertEqual(len({item["id"] for item in catalog["cases"]}), 30)
+        self.assertTrue(
+            all(item["expectedKind"] in {"assistant_reply", "clarification"} for item in catalog["cases"])
+        )
+
     def test_v1_catalog_has_exact_acceptance_shape(self) -> None:
         root = Path(__file__).resolve().parents[1]
         catalog = json.loads((root / "benchmarks/catalog.v1.json").read_text(encoding="utf-8"))

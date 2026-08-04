@@ -53,6 +53,23 @@ if gh release view "${RELEASE_TAG}" --repo zdywrnm/SemaCAD >/dev/null 2>&1; then
   exit 7
 fi
 
+ARTIFACT_DIRECTORY="${REPO_DIR}/artifacts/${RELEASE_TAG}"
+DMG="${ARTIFACT_DIRECTORY}/semaCAD-${VERSION}-beta.1-macOS26-arm64.dmg"
+HASH_FILE="${DMG}.sha256"
+RESUME_PREPARED=0
+if [[ -d "${ARTIFACT_DIRECTORY}" ]]; then
+  if [[ ! -f "${DMG}" || ! -f "${HASH_FILE}" ]] || \
+     find "${ARTIFACT_DIRECTORY}" -mindepth 1 -maxdepth 1 -type f \
+       ! -name "${DMG:t}" ! -name "${HASH_FILE:t}" -print -quit | grep -q .; then
+    print -u2 "Refusing ambiguous or incomplete release artifacts: ${ARTIFACT_DIRECTORY}"
+    exit 8
+  fi
+  RESUME_PREPARED=1
+elif [[ -e "${ARTIFACT_DIRECTORY}" ]]; then
+  print -u2 "Release artifact path exists but is not a directory: ${ARTIFACT_DIRECTORY}"
+  exit 8
+fi
+
 SPARKLE_FRAMEWORK=$("${REPO_DIR}/scripts/fetch_sparkle.sh")
 SPARKLE_BIN="${SPARKLE_FRAMEWORK:h}/bin"
 KEYCHAIN_PUBLIC_ED_KEY=$("${SPARKLE_BIN}/generate_keys" \
@@ -63,52 +80,75 @@ if [[ "${KEYCHAIN_PUBLIC_ED_KEY}" != "${SPARKLE_PUBLIC_ED_KEY}" ]]; then
 fi
 
 PYTHONDONTWRITEBYTECODE=1 python3 "${REPO_DIR}/scripts/verify_beta_evidence.py" \
-  "${EVIDENCE_DIRECTORY}"
+  "${EVIDENCE_DIRECTORY}" \
+  --release-commit "${RELEASE_COMMIT}" \
+  --build-id "${BUILD_ID}"
 
-"${REPO_DIR}/scripts/test.sh"
-"${REPO_DIR}/scripts/build_dev_app.sh" \
-  "${SOURCE_APP}" \
-  "${DEVELOPMENT_IDENTITY}" \
-  "${VERSION}" \
-  "${BUILD_ID}" \
-  "${CHANNEL}" \
-  "${MINIMUM_SYSTEM}" \
-  "${SPARKLE_PUBLIC_ED_KEY}"
+if (( RESUME_PREPARED == 0 )); then
+  if [[ -e "${REPO_DIR}/dist/semaCAD.app" ]]; then
+    print -u2 "Move aside the existing development bundle before preparing a release"
+    exit 15
+  fi
+  "${REPO_DIR}/scripts/test.sh"
+  "${REPO_DIR}/scripts/build_dev_app.sh" \
+    "${SOURCE_APP}" \
+    "${DEVELOPMENT_IDENTITY}" \
+    "${VERSION}" \
+    "${BUILD_ID}" \
+    "${CHANNEL}" \
+    "${MINIMUM_SYSTEM}" \
+    "${SPARKLE_PUBLIC_ED_KEY}"
 
-APP="${REPO_DIR}/dist/semaCAD.app"
-"${REPO_DIR}/scripts/sign_release.sh" \
-  "${APP}" \
-  "${RELEASE_IDENTITY}" \
-  "${VERSION}" \
-  "${BUILD_ID}" \
-  "${CHANNEL}" \
-  "${MINIMUM_SYSTEM}" \
-  "${SPARKLE_PUBLIC_ED_KEY}"
+  APP="${REPO_DIR}/dist/semaCAD.app"
+  "${REPO_DIR}/scripts/test_agent_runtime.sh"
+  "${REPO_DIR}/scripts/test_freecad.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_workbench.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_workbench_widgets.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_all_workbenches.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_benchmarks.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_shadow_sandbox.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_gui_commit_flow.sh" "${APP}"
+  "${REPO_DIR}/scripts/clean_test_bytecode.sh" "${APP}"
 
-"${REPO_DIR}/scripts/test_agent_runtime.sh"
-"${REPO_DIR}/scripts/test_freecad.sh" "${APP}"
-"${REPO_DIR}/scripts/test_workbench.sh" "${APP}"
-"${REPO_DIR}/scripts/test_workbench_widgets.sh" "${APP}"
-"${REPO_DIR}/scripts/test_all_workbenches.sh" "${APP}"
-"${REPO_DIR}/scripts/test_benchmarks.sh" "${APP}"
-"${REPO_DIR}/scripts/test_shadow_sandbox.sh" "${APP}"
-"${REPO_DIR}/scripts/test_gui_commit_flow.sh" "${APP}"
+  "${REPO_DIR}/scripts/sign_release.sh" \
+    "${APP}" \
+    "${RELEASE_IDENTITY}" \
+    "${VERSION}" \
+    "${BUILD_ID}" \
+    "${CHANNEL}" \
+    "${MINIMUM_SYSTEM}" \
+    "${SPARKLE_PUBLIC_ED_KEY}"
 
-ARTIFACT_DIRECTORY="${REPO_DIR}/artifacts/${RELEASE_TAG}"
-if [[ -e "${ARTIFACT_DIRECTORY}" ]]; then
-  print -u2 "Refusing to overwrite release artifacts: ${ARTIFACT_DIRECTORY}"
-  exit 8
+  mkdir -p "${ARTIFACT_DIRECTORY}"
+  "${REPO_DIR}/scripts/create_dmg.sh" "${APP}" "${DMG}" "${RELEASE_IDENTITY}"
+  "${REPO_DIR}/scripts/notarize_dmg.sh" "${DMG}" "${NOTARY_PROFILE}"
+  HASH=$(shasum -a 256 "${DMG}" | awk '{print $1}')
+  BYTES=$(stat -f %z "${DMG}")
+  print "${HASH}  ${DMG:t}" >"${HASH_FILE}"
+  chmod 400 "${HASH_FILE}"
+else
+  HASH=$(shasum -a 256 "${DMG}" | awk '{print $1}')
+  BYTES=$(stat -f %z "${DMG}")
+  if ! rg -qx "${HASH}  ${DMG:t}" "${HASH_FILE}"; then
+    print -u2 "Prepared release SHA-256 file does not match the DMG"
+    exit 16
+  fi
 fi
-mkdir -p "${ARTIFACT_DIRECTORY}"
-DMG="${ARTIFACT_DIRECTORY}/semaCAD-${VERSION}-beta.1-macOS26-arm64.dmg"
-"${REPO_DIR}/scripts/create_dmg.sh" "${APP}" "${DMG}" "${RELEASE_IDENTITY}"
-"${REPO_DIR}/scripts/notarize_dmg.sh" "${DMG}" "${NOTARY_PROFILE}"
 
-HASH=$(shasum -a 256 "${DMG}" | awk '{print $1}')
-BYTES=$(stat -f %z "${DMG}")
-HASH_FILE="${DMG}.sha256"
-print "${HASH}  ${DMG:t}" >"${HASH_FILE}"
-chmod 400 "${HASH_FILE}"
+codesign --verify --verbose=2 "${DMG}"
+xcrun stapler validate "${DMG}"
+spctl --assess --type open --context context:primary-signature --verbose=4 "${DMG}"
+
+if ! PYTHONDONTWRITEBYTECODE=1 python3 "${REPO_DIR}/scripts/verify_beta_evidence.py" \
+  "${EVIDENCE_DIRECTORY}" \
+  --release-commit "${RELEASE_COMMIT}" \
+  --build-id "${BUILD_ID}" \
+  --artifact-bytes "${BYTES}" \
+  --artifact-sha256 "${HASH}"; then
+  print -u2 "SEMACAD_BETA_RELEASE_PREPARED bytes=${BYTES} sha256=${HASH}"
+  print -u2 "Complete final-package acceptance against this exact DMG, update evidence, then rerun."
+  exit 14
+fi
 
 ARCHIVE_DMG="${APPCAST_ARCHIVE_DIRECTORY}/${DMG:t}"
 if [[ -e "${ARCHIVE_DMG}" ]]; then

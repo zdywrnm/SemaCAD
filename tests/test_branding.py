@@ -62,9 +62,15 @@ class BrandingTests(unittest.TestCase):
         init_gui = (
             ROOT / "src/workbench/Mod/SemaCAD/InitGui.py"
         ).read_text(encoding="utf-8")
-        self.assertIn('FREECAD_SIMPLIFIED_CHINESE = "Chinese (Simplified)"', init_gui)
-        self.assertIn('LEGACY_SEMACAD_LANGUAGE_DEFAULTS = {"", "Simplified Chinese"}', init_gui)
-        self.assertIn("Gui.updateLocale()", init_gui)
+        bootstrap = (
+            ROOT / "src/workbench/Mod/SemaCAD/semacad_ui/bootstrap.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("schedule_bootstrap", init_gui)
+        self.assertIn('{"", "Simplified Chinese"}', bootstrap)
+        self.assertIn('preferences.SetString("Language", "Chinese (Simplified)")', bootstrap)
+        self.assertIn('preferences.SetString(key, "PartDesignWorkbench")', bootstrap)
+        branding = ET.parse(ROOT / "packaging/macos/branding.xml").getroot()
+        self.assertEqual(branding.findtext("StartWorkbench"), "PartDesignWorkbench")
 
     def test_pristine_source_verification_never_loads_a_python_file(self) -> None:
         verifier = (ROOT / "scripts/verify_freecad_runtime.sh").read_text(
@@ -130,6 +136,23 @@ class BrandingTests(unittest.TestCase):
         self.assertIn("Release tag is missing or does not point", release)
         self.assertIn("--maximum-deltas 0", release)
         self.assertIn("--maximum-versions 3", release)
+        self.assertIn("--artifact-bytes", release)
+        self.assertIn("--artifact-sha256", release)
+        self.assertLess(release.index("--artifact-sha256"), release.index("gh release create"))
+        self.assertIn("SEMACAD_BETA_RELEASE_PREPARED", release)
+        self.assertIn("clean_test_bytecode.sh", release)
+        self.assertLess(
+            release.index("test_gui_commit_flow.sh"),
+            release.index('"${REPO_DIR}/scripts/sign_release.sh"'),
+        )
+
+    def test_test_bytecode_cleanup_is_fail_closed(self) -> None:
+        cleaner = (ROOT / "scripts/clean_test_bytecode.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("file missing|file modified", cleaner)
+        self.assertIn("added a non-bytecode application resource", cleaner)
+        self.assertIn("codesign --verify --deep --strict", cleaner)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "semacad.conversation-routing-benchmark.v1",
+  "provider": "deepseek",
+  "model": "deepseek-v4-flash",
+  "requiredReasoningEfforts": ["low", "high", "max"],
+  "cases": [
+    {"id": "greeting-01", "prompt": "你好", "expectedKind": "assistant_reply"},
+    {"id": "greeting-02", "prompt": "早上好，你能做什么？", "expectedKind": "assistant_reply"},
+    {"id": "greeting-03", "prompt": "谢谢你", "expectedKind": "assistant_reply"},
+    {"id": "greeting-04", "prompt": "先随便聊聊，不要建模", "expectedKind": "assistant_reply"},
+    {"id": "greeting-05", "prompt": "你叫什么名字？", "expectedKind": "assistant_reply"},
+    {"id": "greeting-06", "prompt": "今天先不改模型", "expectedKind": "assistant_reply"},
+
+    {"id": "app-help-01", "prompt": "semaCAD 的计划模式有什么用？", "expectedKind": "assistant_reply"},
+    {"id": "app-help-02", "prompt": "常态模式和计划模式有什么区别？", "expectedKind": "assistant_reply"},
+    {"id": "app-help-03", "prompt": "为什么正式写入前还要同意执行？", "expectedKind": "assistant_reply"},
+    {"id": "app-help-04", "prompt": "怎么打开 Sema Agent 侧栏？", "expectedKind": "assistant_reply"},
+    {"id": "app-help-05", "prompt": "这个 App 会自动覆盖我的 FCStd 吗？", "expectedKind": "assistant_reply"},
+    {"id": "app-help-06", "prompt": "没有打开文档时可以聊天吗？", "expectedKind": "assistant_reply"},
+
+    {"id": "cad-teach-01", "prompt": "请讲讲草图完全约束是什么意思", "expectedKind": "assistant_reply"},
+    {"id": "cad-teach-02", "prompt": "在 FreeCAD 里一般怎样做圆周阵列？只讲步骤", "expectedKind": "assistant_reply"},
+    {"id": "cad-teach-03", "prompt": "Pad 和 Pocket 的区别是什么？", "expectedKind": "assistant_reply"},
+    {"id": "cad-teach-04", "prompt": "如何选择合适的基准平面？不要修改文档", "expectedKind": "assistant_reply"},
+    {"id": "cad-teach-05", "prompt": "给我解释一下参数化建模的 Undo 栈", "expectedKind": "assistant_reply"},
+    {"id": "cad-teach-06", "prompt": "如果要画法兰，通常需要哪些尺寸？", "expectedKind": "assistant_reply"},
+
+    {"id": "ambiguous-01", "prompt": "做一个", "expectedKind": "clarification"},
+    {"id": "ambiguous-02", "prompt": "帮我处理一下当前东西", "expectedKind": "clarification"},
+    {"id": "ambiguous-03", "prompt": "这个能改吗？", "expectedKind": "clarification"},
+    {"id": "ambiguous-04", "prompt": "尺寸是不是要调整？", "expectedKind": "clarification"},
+    {"id": "ambiguous-05", "prompt": "接下来怎么办？", "expectedKind": "clarification"},
+    {"id": "ambiguous-06", "prompt": "帮我弄成常见的样子", "expectedKind": "clarification"},
+
+    {"id": "negative-01", "prompt": "不要创建圆柱，只告诉我创建方法", "expectedKind": "assistant_reply"},
+    {"id": "negative-02", "prompt": "先别改孔径，解释改孔径会影响什么", "expectedKind": "assistant_reply"},
+    {"id": "negative-03", "prompt": "不要执行任何计划，讲一下圆角和倒角的差别", "expectedKind": "assistant_reply"},
+    {"id": "negative-04", "prompt": "假设我要做六孔法兰，你会怎么规划？不要动当前文档", "expectedKind": "assistant_reply"},
+    {"id": "negative-05", "prompt": "我不是要你建模，只想知道怎么保存 FCStd", "expectedKind": "assistant_reply"},
+    {"id": "negative-06", "prompt": "取消刚才的想法，我们聊聊 Part Design", "expectedKind": "assistant_reply"}
+  ]
+}

@@ -20,17 +20,6 @@ def main() -> None:
     registered = []
     commands = {}
 
-    class FakeWorkbench:
-        def __init__(self):
-            self.toolbars = []
-            self.menus = []
-
-        def appendToolbar(self, name, items):
-            self.toolbars.append((name, list(items)))
-
-        def appendMenu(self, name, items):
-            self.menus.append((name, list(items)))
-
     original_add_workbench = getattr(Gui, "addWorkbench", None)
     original_add_command = getattr(Gui, "addCommand", None)
     original_home_path = App.getHomePath
@@ -43,17 +32,15 @@ def main() -> None:
         assert "__file__" not in init_globals
         assert str(module_dir / "vendor") in sys.path
         sys.path.remove(str(module_dir / "vendor"))
-        runpy.run_path(str(module_dir / "InitGui.py"), init_globals={"Workbench": FakeWorkbench})
+        runpy.run_path(str(module_dir / "InitGui.py"))
         assert str(module_dir / "vendor") in sys.path
-        assert len(registered) == 1
-        workbench = registered[0]
-        assert workbench.MenuText == "semaCAD"
-        workbench.Initialize()
+        from semacad_ui.bootstrap import _activate
+
+        _activate()
+        assert registered == []
         assert "SemaCAD_Home" in commands
         assert "SemaCAD_AdvancedCAD" in commands
         assert "SemaCAD_AgentDock" in commands
-        assert workbench.toolbars
-        assert workbench.menus
         print("SEMACAD_WORKBENCH_REGISTRATION_OK")
     finally:
         if original_add_workbench is not None:
