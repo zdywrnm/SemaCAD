@@ -139,5 +139,14 @@ def main() -> None:
         raise SystemExit(2)
 
 
-if __name__ == "__main__":
+try:
     main()
+except SystemExit:
+    raise
+except Exception as error:
+    print(
+        "SEMACAD_CONVERSATION_ROUTING_BENCHMARK_FATAL "
+        f"errorType={type(error).__name__}",
+        flush=True,
+    )
+    raise SystemExit(3)

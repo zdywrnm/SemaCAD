@@ -29,10 +29,19 @@ export SEMACAD_CONVERSATION_BENCHMARK_STATE="${STATE}"
 export SEMACAD_BENCHMARK_RELEASE_COMMIT="${RELEASE_COMMIT}"
 export SEMACAD_BENCHMARK_RELEASE_BUILD="${RELEASE_BUILD}"
 export SEMACAD_CONVERSATION_BENCHMARK_RESET=${SEMACAD_CONVERSATION_BENCHMARK_RESET:-0}
+set +e
 "${FREECAD_CMD}" "${REPO_DIR}/tests/freecad/test_conversation_routing_benchmark.py" \
   >"${LOG}" 2>&1
-chmod 600 "${LOG}" "${STATE}"
+FREECAD_STATUS=$?
+set -e
+chmod 600 "${LOG}"
 rg 'SEMACAD_CONVERSATION_ROUTING_BENCHMARK_DONE|Traceback' "${LOG}" || true
+if [[ ! -f "${STATE}" ]]; then
+  print -u2 "conversation routing benchmark produced no state; freecadStatus=${FREECAD_STATUS}"
+  rg 'SEMACAD_CONVERSATION_ROUTING_BENCHMARK_FATAL' "${LOG}" >&2 || true
+  exit 4
+fi
+chmod 600 "${STATE}"
 if ! rg -q '^SEMACAD_CONVERSATION_ROUTING_BENCHMARK_DONE passed=90/90 falsePromotions=0 ' "${LOG}"; then
   print -u2 "conversation routing benchmark failed; log=${LOG}"
   exit 3
