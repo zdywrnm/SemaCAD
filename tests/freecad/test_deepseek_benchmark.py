@@ -812,4 +812,8 @@ try:
 except Exception as error:
     code, _ = stable_diagnostic(error)
     print(f"SEMACAD_DEEPSEEK_BENCHMARK_FATAL code={code}", flush=True)
-    raise
+    # FreeCADCmd catches ordinary Python exceptions and may execute the input
+    # script again in the same process. With RESET=1 that would erase the
+    # completed 90-run state. SystemExit follows FreeCADCmd's real process
+    # exit path and preserves the last atomic checkpoint for a resumable run.
+    raise SystemExit(1)

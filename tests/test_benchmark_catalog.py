@@ -33,6 +33,7 @@ class BenchmarkCatalogTests(unittest.TestCase):
         self.assertIn('"provider.turn"', modeling)
         self.assertIn("provider_request_with_retry", run_once)
         self.assertIn("worker.simulate", run_once)
+        self.assertIn("raise SystemExit(1)", modeling)
         for script in (
             "scripts/test_deepseek_benchmark.sh",
             "scripts/test_conversation_routing_benchmark.sh",
