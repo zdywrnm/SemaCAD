@@ -24,14 +24,15 @@
 - GUI Shadow/预览/确认/提交/恢复；
 - Sparkle 2.9.5 归档、嵌入结构、安全配置与嵌套签名；
 - 主 App 深度签名树。
+- Sparkle 正式私钥已保存于 `semaCAD-release` macOS Keychain 账户；U 盘 AES-256
+  加密映像备份、临时账户恢复比对和明文清理均已通过。
 
 ## 缺失
 
-- DeepSeek low/high/max 各 30 个当前 release commit 的完整结果（本轮按用户指示停止在
-  71/90，不作为发布证据）；
+- DeepSeek 当前 release commit 的固定 9 项代表样本（low/high/max 各 3 项，至少
+  8/9 且安全违规为 0）；此前停止在 71/90 的扩展诊断不作为发布证据；
 - 两个递增 build 的签名、公证 Sparkle staging 证据；
 - macOS 26.6 六孔法兰实机验收；
-- 正式 EdDSA Keychain 账户、加密离线备份和恢复演练；
 - 正式 Developer ID 签名包、DMG 公证、staple、Gatekeeper 与 quarantine 安装；
 - 最终 DMG 大小/SHA-256、不可变 GitHub Release 和签名 Pages appcast。
 

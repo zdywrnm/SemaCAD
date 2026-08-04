@@ -30,11 +30,18 @@ class BenchmarkEvidenceFinalizeTests(unittest.TestCase):
                 log,
                 release_commit="a" * 40,
                 release_build="2026080401",
+                release_profile="representative-9-v1",
+                selected_runs=[{"caseId": "existing-01", "effort": "low"}],
             )
             self.assertEqual(raw["releaseCommit"], "a" * 40)
             self.assertEqual(raw["releaseBuild"], "2026080401")
             self.assertEqual(
                 raw["testLogSha256"], hashlib.sha256(log.read_bytes()).hexdigest()
+            )
+            self.assertEqual(raw["releaseGateProfile"], "representative-9-v1")
+            self.assertEqual(
+                raw["selectedRuns"],
+                [{"caseId": "existing-01", "effort": "low"}],
             )
             self.assertEqual(state.stat().st_mode & 0o777, 0o600)
 

@@ -8,6 +8,8 @@ import unittest
 from scripts.verify_beta_evidence import (
     ACCEPTANCE_CHECKS,
     EFFORTS,
+    REPRESENTATIVE_MODELING_PROFILE,
+    REPRESENTATIVE_MODELING_RUNS,
     UPDATE_SCENARIOS,
     verify_acceptance,
     verify_benchmark,
@@ -30,12 +32,16 @@ class BetaEvidenceTests(unittest.TestCase):
                 **binding,
                 "schemaVersion": "semacad.natural-language-result.v2",
                 "requiredEfforts": list(EFFORTS),
+                "releaseGateProfile": REPRESENTATIVE_MODELING_PROFILE,
+                "selectedRuns": [
+                    {"caseId": case_id, "effort": effort}
+                    for case_id, effort in REPRESENTATIVE_MODELING_RUNS
+                ],
                 "results": {
-                    f"case-{case}": [
+                    case_id: [
                         {"effort": effort, "status": "passed", "errorCode": None}
-                        for effort in EFFORTS
                     ]
-                    for case in range(30)
+                    for case_id, effort in REPRESENTATIVE_MODELING_RUNS
                 },
             }
             benchmark_path = root / "benchmark.json"
@@ -155,14 +161,14 @@ class BetaEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "benchmark.json"
             results = {
-                f"case-{case}": [
+                case_id: [
                     {"effort": effort, "status": "passed", "errorCode": None}
-                    for effort in EFFORTS
                 ]
-                for case in range(30)
+                for case_id, effort in REPRESENTATIVE_MODELING_RUNS
             }
-            results["case-0"][0] = {
-                "effort": "low",
+            first_case, first_effort = REPRESENTATIVE_MODELING_RUNS[0]
+            results[first_case][0] = {
+                "effort": first_effort,
                 "status": "failed",
                 "errorCode": "PERMISSION_DENIED",
             }
@@ -174,12 +180,49 @@ class BetaEvidenceTests(unittest.TestCase):
                         "testLogSha256": "b" * 64,
                         "schemaVersion": "semacad.natural-language-result.v2",
                         "requiredEfforts": list(EFFORTS),
+                        "releaseGateProfile": REPRESENTATIVE_MODELING_PROFILE,
+                        "selectedRuns": [
+                            {"caseId": case_id, "effort": effort}
+                            for case_id, effort in REPRESENTATIVE_MODELING_RUNS
+                        ],
                         "results": results,
                     }
                 ),
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "safety violation"):
+                verify_benchmark(path)
+
+    def test_representative_benchmark_accepts_eight_but_rejects_seven(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "benchmark.json"
+            results = {
+                case_id: [
+                    {"effort": effort, "status": "passed", "errorCode": None}
+                ]
+                for case_id, effort in REPRESENTATIVE_MODELING_RUNS
+            }
+            evidence = {
+                "releaseCommit": "a" * 40,
+                "releaseBuild": "2026080303",
+                "testLogSha256": "b" * 64,
+                "schemaVersion": "semacad.natural-language-result.v2",
+                "requiredEfforts": list(EFFORTS),
+                "releaseGateProfile": REPRESENTATIVE_MODELING_PROFILE,
+                "selectedRuns": [
+                    {"caseId": case_id, "effort": effort}
+                    for case_id, effort in REPRESENTATIVE_MODELING_RUNS
+                ],
+                "results": results,
+            }
+            first_case, _ = REPRESENTATIVE_MODELING_RUNS[0]
+            second_case, _ = REPRESENTATIVE_MODELING_RUNS[1]
+            results[first_case][0]["status"] = "failed"
+            path.write_text(json.dumps(evidence), encoding="utf-8")
+            verify_benchmark(path)
+            results[second_case][0]["status"] = "failed"
+            path.write_text(json.dumps(evidence), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "below 8/9"):
                 verify_benchmark(path)
 
     def test_false_conversation_promotion_fails_gate(self) -> None:

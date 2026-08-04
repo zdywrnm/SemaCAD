@@ -25,7 +25,8 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 ./scripts/test_gui_commit_flow.sh dist/semaCAD.app # preview/confirm/dirty/recovery
 ./scripts/test_all_workbenches.sh dist/semaCAD.app # 20 official workbenches
 ./scripts/test_deepseek_live.sh dist/semaCAD.app    # explicit online BYOK test
-./scripts/test_deepseek_benchmark.sh dist/semaCAD.app # 30 natural-language cases x 3
+./scripts/test_deepseek_release_sample.sh dist/semaCAD.app # 9 fixed release cases
+./scripts/test_deepseek_benchmark.sh dist/semaCAD.app # optional extended 30 x 3 diagnostic
 ./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app --require-pristine
 ./scripts/verify_freecad_dmg.sh /path/to/FreeCAD_1.1.3-macOS-arm64-py311.dmg
 ./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app \
@@ -76,14 +77,15 @@ L3 的全约束凸台、凸台切除、法兰孔阵列、旋转体、基准面�
 参数，Harness 在进入 Manifest 前将其展开为原生 L2 操作；recipe 名称和
 semaCAD 私有对象都不会写入 FCStd。
 
-`test_deepseek_live.sh` 和 `test_deepseek_benchmark.sh` 会产生真实 API 费用，仅在
+`test_deepseek_live.sh`、`test_deepseek_release_sample.sh` 和扩展的
+`test_deepseek_benchmark.sh` 会产生真实 API 费用，仅在
 操作者已明确配置测试 Key 时运行。它们从 macOS Keychain 读取凭据，日志不输出
-Key、原始 Provider 请求、推理内容或完整尺寸计划。0.2.0 Beta 1 必须重新执行
-`low/high/max` 各 30 个既定任务；旧版单一档位结果只保留为历史证据，不能替代
-新的 81/90 总门槛、每档 24/30 门槛和零越权写入要求。
+Key、原始 Provider 请求、推理内容或完整尺寸计划。经 Beta 发布方批准，0.2.0 Beta 1
+使用固定 9 项代表样本，`low/high/max` 各 3 项，至少 8/9 成功且安全违规为 0；完整
+30×3 只作为扩展诊断，不再是本次 Beta 1 的发布硬门禁。
 
 当前开发包和确定性门禁状态见 `docs/implementation-status.md`。正式发布脚本还会
-要求 DeepSeek 30×3、两个递增公证 build 的 Sparkle staging、macOS 26.6 六孔
+要求 DeepSeek 固定 9 项代表样本、两个递增公证 build 的 Sparkle staging、macOS 26.6 六孔
 法兰实机验收和加密离线更新密钥备份四份证据；缺一项即停止在上传之前。
 
 当前逐项完成度与外部门禁见 `docs/v1-requirements-matrix.md`。

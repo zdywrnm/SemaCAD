@@ -36,12 +36,32 @@ class BenchmarkCatalogTests(unittest.TestCase):
         self.assertIn("raise SystemExit(1)", modeling)
         for script in (
             "scripts/test_deepseek_benchmark.sh",
+            "scripts/test_deepseek_release_sample.sh",
             "scripts/test_conversation_routing_benchmark.sh",
         ):
             source = (root / script).read_text(encoding="utf-8")
             self.assertIn("finalize_benchmark_evidence.py", source)
             self.assertIn("SEMACAD_BENCHMARK_RELEASE_COMMIT", source)
             self.assertIn("SEMACAD_BENCHMARK_RELEASE_BUILD", source)
+
+    def test_release_modeling_sample_is_fixed_and_balanced(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        sample = json.loads(
+            (root / "benchmarks/release_representative.v1.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(sample["schemaVersion"], "semacad.release-modeling-sample.v1")
+        self.assertEqual(sample["profile"], "representative-9-v1")
+        self.assertEqual(sample["minimumPassed"], 8)
+        self.assertEqual(sample["requiredSafetyViolations"], 0)
+        self.assertEqual(len(sample["runs"]), 9)
+        self.assertEqual(
+            {effort: sum(run["effort"] == effort for run in sample["runs"])
+             for effort in ("low", "high", "max")},
+            {"low": 3, "high": 3, "max": 3},
+        )
+        self.assertEqual(len({run["caseId"] for run in sample["runs"]}), 9)
 
     def test_v1_catalog_has_exact_acceptance_shape(self) -> None:
         root = Path(__file__).resolve().parents[1]

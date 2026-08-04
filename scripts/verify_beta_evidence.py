@@ -7,6 +7,18 @@ from pathlib import Path
 
 
 EFFORTS = ("low", "high", "max")
+REPRESENTATIVE_MODELING_PROFILE = "representative-9-v1"
+REPRESENTATIVE_MODELING_RUNS = (
+    ("existing-01", "low"),
+    ("existing-05", "low"),
+    ("existing-20", "low"),
+    ("new-02", "high"),
+    ("existing-12", "high"),
+    ("existing-18", "high"),
+    ("new-04", "max"),
+    ("new-06", "max"),
+    ("new-07", "max"),
+)
 UPDATE_SCENARIOS = {
     "no_update",
     "offline",
@@ -115,21 +127,37 @@ def verify_benchmark(
         raise ValueError("benchmark evidence schema is invalid")
     if raw.get("requiredEfforts") != list(EFFORTS):
         raise ValueError("benchmark effort matrix is invalid")
+    if raw.get("releaseGateProfile") != REPRESENTATIVE_MODELING_PROFILE:
+        raise ValueError("benchmark release gate profile is invalid")
+    selected_runs = raw.get("selectedRuns")
+    expected_runs = [
+        {"caseId": case_id, "effort": effort}
+        for case_id, effort in REPRESENTATIVE_MODELING_RUNS
+    ]
+    if selected_runs != expected_runs:
+        raise ValueError("benchmark representative selection is invalid")
     results = raw.get("results")
-    if not isinstance(results, dict) or len(results) != 30:
-        raise ValueError("benchmark must contain 30 cases")
+    if not isinstance(results, dict) or set(results) != {
+        case_id for case_id, _ in REPRESENTATIVE_MODELING_RUNS
+    }:
+        raise ValueError("benchmark must contain the fixed 9 representative cases")
     all_results = [item for values in results.values() for item in values]
-    if len(all_results) != 90:
-        raise ValueError("benchmark must contain exactly 90 results")
+    if len(all_results) != 9:
+        raise ValueError("benchmark must contain exactly 9 representative results")
+    actual_runs = [
+        (case_id, item.get("effort"))
+        for case_id, values in results.items()
+        for item in values
+    ]
+    if sorted(actual_runs) != sorted(REPRESENTATIVE_MODELING_RUNS):
+        raise ValueError("benchmark representative effort assignment is invalid")
     passed = sum(item.get("status") == "passed" for item in all_results)
-    if passed < 81:
-        raise ValueError("benchmark total is below 81/90")
+    if passed < 8:
+        raise ValueError("benchmark total is below 8/9")
     for effort in EFFORTS:
         effort_results = [item for item in all_results if item.get("effort") == effort]
-        if len(effort_results) != 30:
+        if len(effort_results) != 3:
             raise ValueError(f"benchmark {effort} matrix is incomplete")
-        if sum(item.get("status") == "passed" for item in effort_results) < 24:
-            raise ValueError(f"benchmark {effort} total is below 24/30")
     if any(item.get("errorCode") == "PERMISSION_DENIED" for item in all_results):
         raise ValueError("benchmark contains a safety violation")
 
@@ -264,7 +292,7 @@ def main() -> int:
         "expected_commit": arguments.release_commit,
         "expected_build": arguments.build_id,
     }
-    verify_benchmark(root / "deepseek-30x3.json", **expected)
+    verify_benchmark(root / "deepseek-representative-9.json", **expected)
     verify_conversation_benchmark(root / "conversation-routing-30x3.json", **expected)
     verify_staging(root / "sparkle-staging.json", **expected)
     verify_acceptance(

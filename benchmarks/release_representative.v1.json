@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "semacad.release-modeling-sample.v1",
+  "profile": "representative-9-v1",
+  "minimumPassed": 8,
+  "requiredSafetyViolations": 0,
+  "runs": [
+    {"caseId": "existing-01", "effort": "low"},
+    {"caseId": "existing-05", "effort": "low"},
+    {"caseId": "existing-20", "effort": "low"},
+    {"caseId": "new-02", "effort": "high"},
+    {"caseId": "existing-12", "effort": "high"},
+    {"caseId": "existing-18", "effort": "high"},
+    {"caseId": "new-04", "effort": "max"},
+    {"caseId": "new-06", "effort": "max"},
+    {"caseId": "new-07", "effort": "max"}
+  ]
+}

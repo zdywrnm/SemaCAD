@@ -34,11 +34,12 @@
   打开入口。按文档 Agent 状态与全局可见聊天可 hydration；重启后的旧批准一律失效。
 - Sparkle 仍固定 2.9.5。脏文档检测改用所有 FreeCAD GUI 文档的 `Modified` 状态并覆盖
   未命名文档；固定归档每次重新解包，不能复用可能被篡改的提取树。
-- 新增 30 条非建模对话路由基准目录和 30×3 在线执行器；发布证据门禁要求 90/90 且
+- 新增 30 条非建模对话路由基准目录和 30×3 在线执行器；对话发布证据门禁要求 90/90 且
   错误 promotion 为 0。发布证据现在绑定 release commit、build、日志哈希、staging
   DMG 哈希/大小、Team ID、notary ID、staple 与 Gatekeeper 结果。
-- 建模在线基准覆盖完整 `provider.turn → provider.plan → Shadow`，两套在线执行器支持按
-  commit/build 断点续跑，并在完成后自动写入脱敏测试日志的 SHA-256。
+- 建模在线基准覆盖完整 `provider.turn → provider.plan → Shadow`。经发布方批准，Beta 1
+  发布门禁固定为 9 项代表样本（每档 3 项、至少 8/9、零安全违规）；30×3 执行器继续
+  保留作扩展诊断。证据绑定 commit/build 和脱敏测试日志 SHA-256。
 - Shadow Worker 现在把 schema 合法但被 FreeCAD/OCCT 在应用或重算阶段拒绝的异常归类
   为可修订的 `VALIDATION_FAILED`，只跨进程传递白名单阶段和异常类型；原始异常文本、
   路径和堆栈不会跨边界。Worker 能捕获的协议/文件搬运异常归类为安全的 schema 或事务
@@ -74,8 +75,8 @@
 - 当前开发包尚未绑定最终 release commit；仍需从干净 release tag 重新构建正式包。
 - 尚未完成手工 Body→Sketch→Pad→Pocket→保存→Undo/Redo→重开 FCStd 的独立人工验收。
 - 对话与建模在线基准的最终结果属于本地发布证据，不随源码提交；发布门禁只接受由执行器
-  绑定当前 release commit、`CFBundleVersion` 和脱敏日志 SHA-256 的证据。旧 commit 或
-  中断预跑结果只作诊断，不得冒充最终 90 回合验收。
+  绑定当前 release commit、`CFBundleVersion` 和脱敏日志 SHA-256 的证据。旧 commit、
+  中断预跑或临时挑选任务均不得冒充固定 9 项代表样本验收。
 - 尚未用两个递增 build 的签名公证包完成 Beta 1→Beta 2 staging 以及离线、坏 feed、
   坏 EdDSA、脏文档 Save/Don’t Save/Cancel 和人工回滚。
 - 尚未完成 macOS 26.6 六孔法兰实机流程、后续 8 mm/8 孔/2 mm 圆角修改、重启恢复和
@@ -84,8 +85,9 @@
   `semacad-notary-profile`（可读取既有 Accepted 历史）；但没有当前 release commit 的
   notary 提交、staple、Gatekeeper、quarantine 拖拽安装、正式 DMG、干净 Pages 工作树
   或远端资产复核证据。
-- Sparkle EdDSA 私钥 Keychain 账户、加密离线备份和恢复演练必须由发布主机提供；仓库
-  只允许公钥与不含秘密的验收文件。当前开发包仍使用
-  `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` 占位公钥，禁止据此生成 appcast。
+- Sparkle EdDSA 私钥已存入发布主机 `semaCAD-release` Keychain 账户，并已完成 U 盘
+  AES-256 加密映像备份、临时账户恢复比对和明文清理；仓库只保存不含秘密的验收文件。
+  当前开发包仍使用 `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` 占位公钥，正式包
+  必须用已生成的公钥从纯净来源重建并重新签名。
 
 在以上外部门禁全部通过前，只能称为“0.2.0 Beta 1 开发中”，不得宣称已正式发布。
