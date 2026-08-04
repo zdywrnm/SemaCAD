@@ -57,7 +57,7 @@ def main() -> None:
     settings = ProviderSettingsDialog(controller)
     dock.show()
     application.processEvents()
-    assert dock.windowTitle() == "Sema Agent"
+    assert dock.windowTitle() == "OpenVac"
     assert dock.findChild(QtWidgets.QTabWidget) is None
     assert dock.minimumWidth() == 360
     assert dock.confirm_button.isEnabled() is False

@@ -229,7 +229,7 @@ class SemaCADController(QtCore.QObject):
             return
         menu = main_window.menuBar().addMenu("semaCAD")
         menu.setObjectName("SemaCADGlobalMenu")
-        toggle = menu.addAction("显示 / 隐藏 Sema Agent")
+        toggle = menu.addAction("显示 / 隐藏 OpenVac")
         toggle.setCheckable(True)
         toggle.setChecked(True)
         toggle.toggled.connect(self.set_agent_dock_visible)

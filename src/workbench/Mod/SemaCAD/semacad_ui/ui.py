@@ -394,7 +394,7 @@ class _ReasoningEffortButton(QtWidgets.QToolButton):
 
 class AgentDock(QtWidgets.QDockWidget):
     def __init__(self, controller, parent=None) -> None:
-        super().__init__("Sema Agent", parent)
+        super().__init__("OpenVac", parent)
         self.controller = controller
         self.current_state = None
         self._agent_enabled = True
@@ -410,7 +410,7 @@ class AgentDock(QtWidgets.QDockWidget):
         root.setSpacing(10)
 
         header = QtWidgets.QHBoxLayout()
-        title = QtWidgets.QLabel("Sema Agent")
+        title = QtWidgets.QLabel("OpenVac")
         title.setObjectName("SemaAgentTitle")
         self.document_label = QtWidgets.QLabel("未打开文档")
         self.document_label.setObjectName("SemaDocumentStatus")

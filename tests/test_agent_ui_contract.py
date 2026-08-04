@@ -13,7 +13,9 @@ class AgentUIContractTests(unittest.TestCase):
             ROOT / "src/workbench/Mod/SemaCAD/semacad_ui/ui.py"
         ).read_text(encoding="utf-8")
         agent_source = source[source.index("class AgentDock"):source.index("class ProviderSettingsDialog")]
-        self.assertIn('super().__init__("Sema Agent"', agent_source)
+        self.assertIn('super().__init__("OpenVac"', agent_source)
+        self.assertIn('QtWidgets.QLabel("OpenVac")', agent_source)
+        self.assertNotIn('QtWidgets.QLabel("Sema Agent")', agent_source)
         self.assertIn('self.setObjectName("SemaCADAgentDock")', agent_source)
         self.assertIn("self.setMinimumWidth(360)", agent_source)
         self.assertIn("self.resize(430, 720)", agent_source)
