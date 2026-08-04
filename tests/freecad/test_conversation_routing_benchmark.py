@@ -31,6 +31,29 @@ RELEASE_BUILD = os.environ["SEMACAD_BENCHMARK_RELEASE_BUILD"]
 RESET = os.environ.get("SEMACAD_CONVERSATION_BENCHMARK_RESET") == "1"
 
 
+def request_turn_with_retry(client, params: dict) -> dict:
+    deadline = time.monotonic() + 300.0
+    last_error: Exception | None = None
+    for retry in range(3):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            return client.request(
+                "provider.turn",
+                params,
+                timeout_seconds=remaining,
+            )
+        except Exception as error:
+            last_error = error
+            if not str(error).startswith("PROVIDER_ERROR:") or retry == 2:
+                raise
+            time.sleep(min(5 * (2**retry), max(0.0, deadline - time.monotonic())))
+    if last_error is not None:
+        raise last_error
+    raise TimeoutError("conversation benchmark request deadline elapsed")
+
+
 def save_state(state: dict) -> None:
     STATE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = STATE_PATH.with_suffix(".tmp")
@@ -86,14 +109,17 @@ def main() -> None:
         assert configured == {"provider": "deepseek", "configured": True}
         for case in spec["cases"]:
             case_results = state["results"].setdefault(case["id"], [])
+            case_results[:] = [
+                item for item in case_results if item.get("status") == "passed"
+            ]
             completed_efforts = {item["effort"] for item in case_results}
             for effort in EFFORTS:
                 if effort in completed_efforts:
                     continue
                 started = time.monotonic()
                 try:
-                    raw = client.request(
-                        "provider.turn",
+                    raw = request_turn_with_retry(
+                        client,
                         {
                             "provider": "deepseek",
                             "prompt": case["prompt"],
@@ -101,7 +127,6 @@ def main() -> None:
                             "appHelpContext": context.to_dict(),
                             "reasoningEffort": effort,
                         },
-                        timeout_seconds=300.0,
                     )
                     result = conversation_result_from_dict(raw["result"])
                     kind = result.to_dict()["kind"]

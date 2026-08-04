@@ -29,7 +29,8 @@ class BenchmarkCatalogTests(unittest.TestCase):
             encoding="utf-8"
         )
         run_once = modeling[modeling.index("def run_once(") : modeling.index("def main()")]
-        self.assertIn('"provider.turn"', run_once)
+        self.assertIn("turn_request_with_retry", run_once)
+        self.assertIn('"provider.turn"', modeling)
         self.assertIn("provider_request_with_retry", run_once)
         self.assertIn("worker.simulate", run_once)
         for script in (

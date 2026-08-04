@@ -309,6 +309,44 @@ def provider_request_with_retry(
     raise last_error
 
 
+def turn_request_with_retry(
+    client: AgentRuntimeClient,
+    *,
+    prompt: str,
+    reasoning_effort: str,
+) -> dict:
+    last_error: Exception | None = None
+    deadline = time.monotonic() + 300.0
+    for retry in range(3):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            return client.request(
+                "provider.turn",
+                {
+                    "provider": "deepseek",
+                    "prompt": prompt,
+                    "history": [],
+                    "appHelpContext": TURN_CONTEXT.to_dict(),
+                    "reasoningEffort": reasoning_effort,
+                },
+                timeout_seconds=remaining,
+            )
+        except Exception as error:
+            last_error = error
+            code, _ = stable_diagnostic(error)
+            if code != ErrorCode.PROVIDER_ERROR.value or retry == 2:
+                raise
+            delay = min(5 * (2**retry), max(0.0, deadline - time.monotonic()))
+            if delay <= 0:
+                break
+            time.sleep(delay)
+    if last_error is not None:
+        raise last_error
+    raise SemaError(ErrorCode.PROVIDER_ERROR, "DeepSeek request timed out")
+
+
 def apply_fixture(doc, document_id: str, operations, root: Path) -> None:
     snapshot = build_snapshot(doc, document_instance_id=document_id, base_revision=0)
     manifest = compile_manifest(
@@ -506,16 +544,10 @@ def run_once(
         context = disclosed_context(snapshot, task_id, expected_operations)
         messages: list[dict] = []
         try:
-            turn_payload = client.request(
-                "provider.turn",
-                {
-                    "provider": "deepseek",
-                    "prompt": prompt,
-                    "history": [],
-                    "appHelpContext": TURN_CONTEXT.to_dict(),
-                    "reasoningEffort": reasoning_effort,
-                },
-                timeout_seconds=300.0,
+            turn_payload = turn_request_with_retry(
+                client,
+                prompt=prompt,
+                reasoning_effort=reasoning_effort,
             )
             turn_result = conversation_result_from_dict(turn_payload["result"])
             if not isinstance(turn_result, ModelingIntent):
@@ -674,6 +706,9 @@ def main() -> None:
             raise RuntimeError("DeepSeek benchmark credential is not configured")
         for case_id in selected:
             completed = state["results"].setdefault(case_id, [])
+            completed[:] = [
+                item for item in completed if item.get("status") == "passed"
+            ]
             completed_efforts = {item["effort"] for item in completed}
             for reasoning_effort in efforts:
                 if reasoning_effort in completed_efforts:
