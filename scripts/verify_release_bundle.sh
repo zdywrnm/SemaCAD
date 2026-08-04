@@ -23,6 +23,7 @@ if [[ "${SIGN_DETAILS}" != *"Timestamp="* || "${SIGN_DETAILS}" == *"Timestamp=no
   exit 20
 fi
 PLIST="${APP}/Contents/Info.plist"
+PROCESS_PLIST="${APP}/Contents/Resources/bin/Info.plist"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")
 BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
 BUILD_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${PLIST}")
@@ -43,6 +44,16 @@ fi
 if [[ "${MINIMUM_SYSTEM}" != "26.0" || "${CHANNEL}" != "beta" ]]; then
   print -u2 "Release gate failed: Beta 1 must be macOS 26.0 channel beta"
   exit 28
+fi
+if [[ ! -f "${PROCESS_PLIST}" ]] || \
+   ! /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PROCESS_PLIST}" | \
+      rg -qx 'com\.semacad\.desktop\.runtime' || \
+   ! /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "${PROCESS_PLIST}" | \
+      rg -qx 'freecad' || \
+   ! /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${PROCESS_PLIST}" | \
+      rg -qx "${BUILD_ID}"; then
+  print -u2 "Release gate failed: semaCAD runtime bundle metadata is invalid"
+  exit 38
 fi
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then

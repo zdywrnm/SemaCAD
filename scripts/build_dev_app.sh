@@ -107,6 +107,18 @@ for ENTRY in \
     /usr/libexec/PlistBuddy -c "Set :${KEY} ${VALUE}" "${PLIST}"
 done
 
+# The upstream launcher transfers control to Contents/Resources/bin/freecad,
+# so macOS exposes that directory as NSBundle.mainBundle at runtime. Sparkle's
+# explicit update target remains the outer semaCAD.app, while this signed mirror
+# gives the running process its own valid identity, version, and user agent.
+PROCESS_PLIST="${RESOURCE_DIR}/bin/Info.plist"
+cp "${PLIST}" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable freecad" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.dev.runtime" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName semaCAD Runtime" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string semaCAD Runtime" "${PROCESS_PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName semaCAD Runtime" "${PROCESS_PLIST}"
+
 HELPER_PLIST="${HELPER_BUNDLE}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${HELPER_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_ID}" "${HELPER_PLIST}"

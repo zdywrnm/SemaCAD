@@ -109,6 +109,7 @@ class BrandingTests(unittest.TestCase):
             signing_call,
         )
         self.assertIn("bundle identifier is not com.semacad.desktop", verifier)
+        self.assertIn("com.semacad.desktop.runtime", signer)
         self.assertIn("bundle version is not 0.2.0", verifier)
         self.assertNotIn("VERSION=${3:-", signer)
         self.assertNotIn("BUILD=${4:-", signer)

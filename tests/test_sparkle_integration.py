@@ -68,6 +68,14 @@ class SparkleIntegrationTests(unittest.TestCase):
 
     def test_info_plist_settings_are_fixed_and_manual_install_only(self) -> None:
         build = (ROOT / "scripts/build_dev_app.sh").read_text(encoding="utf-8")
+        signer = (ROOT / "scripts/sign_release.sh").read_text(encoding="utf-8")
+        verifier = (ROOT / "scripts/verify_release_bundle.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Contents/Resources/bin/Info.plist", signer)
+        self.assertIn("com.semacad.desktop.dev.runtime", build)
+        self.assertIn("com.semacad.desktop.runtime", signer)
+        self.assertIn("semaCAD runtime bundle metadata is invalid", verifier)
         expected = {
             "SUFeedURL": "https://zdywrnm.github.io/SemaCAD/appcast-beta.xml",
             "SUEnableAutomaticChecks": "YES",

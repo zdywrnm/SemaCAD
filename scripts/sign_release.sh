@@ -23,9 +23,11 @@ if [[ "${VERSION}" != "0.2.0" || "${BUILD}" != <-> || ${#BUILD} -ne 10 || \
 fi
 
 PLIST="${APP}/Contents/Info.plist"
+PROCESS_PLIST="${APP}/Contents/Resources/bin/Info.plist"
 HELPER_PLIST="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Info.plist"
 BRANDING="${APP}/Contents/Resources/bin/branding.xml"
-if [[ ! -f "${PLIST}" || ! -f "${HELPER_PLIST}" || ! -d "${BRANDING:h}" ]]; then
+if [[ ! -f "${PLIST}" || ! -f "${PROCESS_PLIST}" || \
+      ! -f "${HELPER_PLIST}" || ! -d "${BRANDING:h}" ]]; then
   print -u2 "Release bundle metadata is incomplete"
   exit 4
 fi
@@ -37,6 +39,15 @@ fi
 /usr/libexec/PlistBuddy -c "Set :SemaCADChannel ${CHANNEL}" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey ${SPARKLE_PUBLIC_ED_KEY}" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleExecutable freecad" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.runtime" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName semaCAD Runtime" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion ${MINIMUM_SYSTEM}" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :SemaCADChannel ${CHANNEL}" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :SUFeedURL https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PROCESS_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :SUPublicEDKey ${SPARKLE_PUBLIC_ED_KEY}" "${PROCESS_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.shadow-worker" "${HELPER_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${HELPER_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${HELPER_PLIST}"
