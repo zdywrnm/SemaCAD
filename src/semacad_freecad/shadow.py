@@ -258,20 +258,30 @@ def _copy_path_to_fd(source: Path, destination_fd: int) -> None:
 
 def run_fd_request(request_fd: int, base_fd: int, preview_fd: int, response_fd: int) -> int:
     raw: Any = None
+    stage = "read_request"
+    unexpected_code = ErrorCode.INVALID_SCHEMA
+    unexpected_message = "Shadow request is invalid"
     try:
         raw = json.loads(_read_fd(request_fd, 4 * 1024 * 1024).decode("utf-8"))
         allowed = {"schemaVersion", "requestId", "manifest"}
         if not isinstance(raw, dict) or set(raw) != allowed or raw["schemaVersion"] != "semacad.shadow.v1":
             raise SemaError(ErrorCode.INVALID_SCHEMA, "invalid shadow request")
+        stage = "parse_manifest"
         manifest = OperationManifest.from_dict(raw["manifest"])
+        unexpected_code = ErrorCode.TRANSACTION_FAILED
+        unexpected_message = "Shadow transaction failed"
         with tempfile.TemporaryDirectory(prefix="semacad-shadow-worker-") as directory:
             worker_root = Path(directory)
             base_path = worker_root / "base.FCStd"
+            stage = "copy_checkpoint"
             _copy_fd_to_path(base_fd, base_path)
+            stage = "run_simulation"
             bundle = simulate(base_path, manifest, worker_root / "output")
             if bundle.preview_artifact is None:
                 raise SemaError(ErrorCode.TRANSACTION_FAILED, "Shadow preview artifact is missing")
+            stage = "copy_preview"
             _copy_path_to_fd(Path(bundle.preview_artifact), preview_fd)
+            stage = "serialize_preview"
             preview = bundle.to_dict()
             preview.pop("previewArtifact", None)
         response = {
@@ -289,17 +299,26 @@ def run_fd_request(request_fd: int, base_fd: int, preview_fd: int, response_fd: 
             "error": error.to_dict(),
         }
         exit_code = 2
-    except Exception:
+    except Exception as error:
+        # A Python exception that the Worker can catch and encode is not a
+        # process crash. Classify request decoding as invalid input and all
+        # later protocol/file plumbing as a transaction failure. The parent
+        # Runner alone reports WORKER_CRASHED when the process truly exits
+        # without a response.
         response = {
             "schemaVersion": "semacad.shadow.v1",
             "requestId": raw.get("requestId") if isinstance(raw, dict) else None,
             "ok": False,
             "error": {
-                "code": ErrorCode.WORKER_CRASHED.value,
-                "message": "Shadow Worker failed",
+                "code": unexpected_code.value,
+                "message": unexpected_message,
+                "details": {
+                    "stage": stage,
+                    "exceptionType": type(error).__name__,
+                },
             },
         }
-        exit_code = 3
+        exit_code = 2
     payload = canonical_bytes(response)
     view = memoryview(payload)
     while view:

@@ -38,6 +38,14 @@ def manifest():
 
 
 class WorkerRunnerNegativeTests(unittest.TestCase):
+    def test_worker_source_reserves_crash_for_no_response(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "src/semacad_freecad/shadow.py"
+        ).read_text(encoding="utf-8")
+        fd_source = source[source.index("def run_fd_request"):]
+        self.assertNotIn("ErrorCode.WORKER_CRASHED.value", fd_source)
+        self.assertIn('stage = "copy_preview"', fd_source)
+
     def _executable(self, root: Path, body: str) -> Path:
         path = root / "fake-worker"
         path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")

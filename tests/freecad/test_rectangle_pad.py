@@ -5,6 +5,7 @@ import sys
 sys.dont_write_bytecode = True
 
 from dataclasses import replace
+import json
 import tempfile
 import os
 import traceback
@@ -17,6 +18,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from semacad_core.operations import compile_manifest
 from semacad_core.approval import ApprovalService
+from semacad_core.canonical import canonical_bytes
 from semacad_core.commit import SafeCommitCoordinator
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import CandidatePlan, Operation
@@ -69,6 +71,49 @@ def assert_unexpected_cad_error_is_safe(base_path, manifest, output_root) -> Non
             raise AssertionError("unexpected CAD error escaped Shadow classification")
     finally:
         OperationExecutor.apply_manifest = original
+
+
+def assert_unexpected_worker_io_error_is_safe(base_path, manifest, output_root) -> None:
+    output_root.mkdir(parents=True, exist_ok=True)
+    request_path = output_root / "request.json"
+    preview_path = output_root / "preview.FCStd"
+    response_path = output_root / "response.json"
+    request_path.write_bytes(canonical_bytes({
+        "schemaVersion": "semacad.shadow.v1",
+        "requestId": "safe-worker-io-error",
+        "manifest": manifest.to_dict(),
+    }))
+    original = shadow_module._copy_path_to_fd
+
+    def fail_with_private_detail(source, destination_fd):
+        raise RuntimeError("sensitive local failure at /private/tmp/semacad-secret")
+
+    shadow_module._copy_path_to_fd = fail_with_private_detail
+    descriptors = []
+    try:
+        descriptors = [
+            os.open(request_path, os.O_RDONLY),
+            os.open(base_path, os.O_RDONLY),
+            os.open(preview_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+            os.open(response_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600),
+        ]
+        assert shadow_module.run_fd_request(*descriptors) == 2
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        shadow_module._copy_path_to_fd = original
+    response = json.loads(response_path.read_text(encoding="utf-8"))
+    assert response["ok"] is False
+    assert response["error"] == {
+        "code": ErrorCode.TRANSACTION_FAILED.value,
+        "message": "Shadow transaction failed",
+        "details": {
+            "stage": "copy_preview",
+            "exceptionType": "RuntimeError",
+        },
+    }
+    assert "WORKER_CRASHED" not in response_path.read_text(encoding="utf-8")
+    assert "/private/" not in response_path.read_text(encoding="utf-8")
 
 
 def main() -> None:
@@ -166,6 +211,11 @@ def main() -> None:
         base_path,
         manifest,
         root / "shadow-safe-error-classification",
+    )
+    assert_unexpected_worker_io_error_is_safe(
+        base_path,
+        manifest,
+        root / "worker-io-safe-error-classification",
     )
 
     release_worker = os.environ.get("SEMACAD_SHADOW_EXECUTABLE")

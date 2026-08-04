@@ -23,6 +23,12 @@ _SAFE_DIAGNOSTIC_STAGES = {
     "commit_transaction",
     "snapshot_after",
     "save_preview",
+    "read_request",
+    "parse_manifest",
+    "copy_checkpoint",
+    "run_simulation",
+    "copy_preview",
+    "serialize_preview",
 }
 _SAFE_EXCEPTION_TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
 
