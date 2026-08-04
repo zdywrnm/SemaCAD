@@ -5,8 +5,10 @@ SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 APP=${1:-${REPO_DIR}/dist/semaCAD.app}
 FREECAD_CMD="${APP}/Contents/Resources/bin/freecadcmd"
-STATE=${SEMACAD_DEEPSEEK_BENCHMARK_STATE:-${REPO_DIR}/artifacts/deepseek-natural-language-state.json}
+STATE=${SEMACAD_DEEPSEEK_BENCHMARK_STATE:-${REPO_DIR}/artifacts/deepseek-30x3.json}
 LOG=${SEMACAD_DEEPSEEK_BENCHMARK_LOG:-${REPO_DIR}/artifacts/deepseek-natural-language.log}
+RELEASE_COMMIT=${SEMACAD_RELEASE_COMMIT:-$(git -C "${REPO_DIR}" rev-parse HEAD)}
+RELEASE_BUILD=${SEMACAD_RELEASE_BUILD:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${APP}/Contents/Info.plist")}
 
 if [[ ! -x "${FREECAD_CMD}" ]]; then
   print -u2 "signed semaCAD FreeCADCmd is missing: ${FREECAD_CMD}"
@@ -25,6 +27,8 @@ export PYTHONNOUSERSITE=1
 export PYTHONDONTWRITEBYTECODE=1
 export SEMACAD_APP_RESOURCE="${APP}/Contents/Resources"
 export SEMACAD_DEEPSEEK_BENCHMARK_STATE="${STATE}"
+export SEMACAD_BENCHMARK_RELEASE_COMMIT="${RELEASE_COMMIT}"
+export SEMACAD_BENCHMARK_RELEASE_BUILD="${RELEASE_BUILD}"
 set +e
 "${FREECAD_CMD}" "${REPO_DIR}/tests/freecad/test_deepseek_benchmark.py" >"${LOG}" 2>&1
 FREECAD_STATUS=$?
@@ -65,3 +69,7 @@ for EFFORT in low high max; do
     exit 8
   fi
 done
+python3 "${REPO_DIR}/scripts/finalize_benchmark_evidence.py" \
+  "${STATE}" "${LOG}" \
+  --release-commit "${RELEASE_COMMIT}" \
+  --release-build "${RELEASE_BUILD}"

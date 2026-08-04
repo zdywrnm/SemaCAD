@@ -23,6 +23,24 @@ class BenchmarkCatalogTests(unittest.TestCase):
             all(item["expectedKind"] in {"assistant_reply", "clarification"} for item in catalog["cases"])
         )
 
+    def test_online_benchmarks_cover_routing_and_emit_bound_evidence(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        modeling = (root / "tests/freecad/test_deepseek_benchmark.py").read_text(
+            encoding="utf-8"
+        )
+        run_once = modeling[modeling.index("def run_once(") : modeling.index("def main()")]
+        self.assertIn('"provider.turn"', run_once)
+        self.assertIn("provider_request_with_retry", run_once)
+        self.assertIn("worker.simulate", run_once)
+        for script in (
+            "scripts/test_deepseek_benchmark.sh",
+            "scripts/test_conversation_routing_benchmark.sh",
+        ):
+            source = (root / script).read_text(encoding="utf-8")
+            self.assertIn("finalize_benchmark_evidence.py", source)
+            self.assertIn("SEMACAD_BENCHMARK_RELEASE_COMMIT", source)
+            self.assertIn("SEMACAD_BENCHMARK_RELEASE_BUILD", source)
+
     def test_v1_catalog_has_exact_acceptance_shape(self) -> None:
         root = Path(__file__).resolve().parents[1]
         catalog = json.loads((root / "benchmarks/catalog.v1.json").read_text(encoding="utf-8"))

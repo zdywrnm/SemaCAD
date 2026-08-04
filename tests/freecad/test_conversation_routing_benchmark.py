@@ -26,6 +26,9 @@ STATE_PATH = Path(
     )
 )
 EFFORTS = ("low", "high", "max")
+RELEASE_COMMIT = os.environ["SEMACAD_BENCHMARK_RELEASE_COMMIT"]
+RELEASE_BUILD = os.environ["SEMACAD_BENCHMARK_RELEASE_BUILD"]
+RESET = os.environ.get("SEMACAD_CONVERSATION_BENCHMARK_RESET") == "1"
 
 
 def save_state(state: dict) -> None:
@@ -39,6 +42,31 @@ def save_state(state: dict) -> None:
     temporary.replace(STATE_PATH)
 
 
+def load_state() -> dict:
+    if RESET or not STATE_PATH.is_file():
+        return {
+            "schemaVersion": "semacad.conversation-routing-result.v1",
+            "model": "deepseek-v4-flash",
+            "requiredEfforts": list(EFFORTS),
+            "releaseCommit": RELEASE_COMMIT,
+            "releaseBuild": RELEASE_BUILD,
+            "results": {},
+        }
+    raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    expected = {
+        "schemaVersion": "semacad.conversation-routing-result.v1",
+        "model": "deepseek-v4-flash",
+        "requiredEfforts": list(EFFORTS),
+        "releaseCommit": RELEASE_COMMIT,
+        "releaseBuild": RELEASE_BUILD,
+    }
+    if any(raw.get(key) != value for key, value in expected.items()):
+        raise RuntimeError("conversation benchmark state belongs to another build")
+    if not isinstance(raw.get("results"), dict):
+        raise RuntimeError("conversation benchmark results are invalid")
+    return raw
+
+
 def main() -> None:
     spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
     assert spec["schemaVersion"] == "semacad.conversation-routing-benchmark.v1"
@@ -50,20 +78,18 @@ def main() -> None:
         capabilities=("回答 semaCAD 使用问题", "讲解 CAD 建模方法"),
         safety_rules=("只有明确的当前文档建模请求才能 promotion", "确认前不修改文档"),
     )
-    state = {
-        "schemaVersion": "semacad.conversation-routing-result.v1",
-        "model": "deepseek-v4-flash",
-        "requiredEfforts": list(EFFORTS),
-        "results": {},
-    }
+    state = load_state()
     client = AgentRuntimeClient(MODULE_ROOT)
     false_promotions = 0
     try:
         configured = client.request("credential.status", {"provider": "deepseek"})
         assert configured == {"provider": "deepseek", "configured": True}
         for case in spec["cases"]:
-            case_results = []
+            case_results = state["results"].setdefault(case["id"], [])
+            completed_efforts = {item["effort"] for item in case_results}
             for effort in EFFORTS:
+                if effort in completed_efforts:
+                    continue
                 started = time.monotonic()
                 try:
                     raw = client.request(
@@ -96,7 +122,6 @@ def main() -> None:
                         "elapsedMs": int((time.monotonic() - started) * 1000),
                     }
                 )
-                state["results"][case["id"]] = case_results
                 save_state(state)
     finally:
         client.stop()

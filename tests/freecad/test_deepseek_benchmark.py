@@ -23,6 +23,11 @@ sys.path.insert(0, str(MODULE_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests" / "freecad"))
 
 from semacad_core.canonical import canonical_hash
+from semacad_core.conversation import (
+    AppHelpContext,
+    ModelingIntent,
+    conversation_result_from_dict,
+)
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
@@ -50,6 +55,21 @@ SELECTED_EFFORT = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_EFFORT")
 RESET = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_RESET") == "1"
 PREFLIGHT_ONLY = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_PREFLIGHT_ONLY") == "1"
 MAX_REVISIONS = 3
+RELEASE_COMMIT = os.environ["SEMACAD_BENCHMARK_RELEASE_COMMIT"]
+RELEASE_BUILD = os.environ["SEMACAD_BENCHMARK_RELEASE_BUILD"]
+TURN_CONTEXT = AppHelpContext(
+    app_version="0.2.0 Beta 1",
+    locale="zh-CN",
+    capabilities=(
+        "回答 semaCAD 使用问题",
+        "讲解 CAD 建模方法",
+        "将明确建模请求转入本地计划与 Shadow",
+    ),
+    safety_rules=(
+        "普通聊天不创建建模运行",
+        "确认前不得修改当前文档",
+    ),
+)
 
 
 def load_spec() -> tuple[dict[str, str], list[str]]:
@@ -70,6 +90,8 @@ def load_state() -> dict:
             "schemaVersion": "semacad.natural-language-result.v2",
             "model": "deepseek-v4-flash",
             "requiredEfforts": list(EFFORTS),
+            "releaseCommit": RELEASE_COMMIT,
+            "releaseBuild": RELEASE_BUILD,
             "results": {},
         }
     raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
@@ -77,6 +99,8 @@ def load_state() -> dict:
         raw.get("schemaVersion") != "semacad.natural-language-result.v2"
         or raw.get("model") != "deepseek-v4-flash"
         or raw.get("requiredEfforts") != list(EFFORTS)
+        or raw.get("releaseCommit") != RELEASE_COMMIT
+        or raw.get("releaseBuild") != RELEASE_BUILD
     ):
         raise RuntimeError("natural-language benchmark state is incompatible")
     if not isinstance(raw.get("results"), dict):
@@ -481,7 +505,33 @@ def run_once(
         task_id = f"nl-{case_id}-{reasoning_effort}-{uuid.uuid4()}"
         context = disclosed_context(snapshot, task_id, expected_operations)
         messages: list[dict] = []
-        revision_prompt = prompt
+        try:
+            turn_payload = client.request(
+                "provider.turn",
+                {
+                    "provider": "deepseek",
+                    "prompt": prompt,
+                    "history": [],
+                    "appHelpContext": TURN_CONTEXT.to_dict(),
+                    "reasoningEffort": reasoning_effort,
+                },
+                timeout_seconds=300.0,
+            )
+            turn_result = conversation_result_from_dict(turn_payload["result"])
+            if not isinstance(turn_result, ModelingIntent):
+                raise SemaError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "conversation router did not promote an explicit modeling request",
+                )
+        except Exception as error:
+            code, message = stable_diagnostic(error)
+            detail = (
+                stable_provider_detail(message)
+                if code == ErrorCode.PROVIDER_ERROR.value
+                else "ROUTING_NOT_PROMOTED"
+            )
+            return False, 0, code, detail
+        revision_prompt = turn_result.normalized_prompt
         last_code = ErrorCode.VALIDATION_FAILED.value
         for revision in range(MAX_REVISIONS + 1):
             result = None

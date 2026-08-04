@@ -35,13 +35,15 @@
 - 新增 30 条非建模对话路由基准目录和 30×3 在线执行器；发布证据门禁要求 90/90 且
   错误 promotion 为 0。发布证据现在绑定 release commit、build、日志哈希、staging
   DMG 哈希/大小、Team ID、notary ID、staple 与 Gatekeeper 结果。
+- 建模在线基准覆盖完整 `provider.turn → provider.plan → Shadow`，两套在线执行器支持按
+  commit/build 断点续跑，并在完成后自动写入脱敏测试日志的 SHA-256。
 - 正式发布脚本采用可恢复的两阶段门禁：首次运行只生成、签名、公证并冻结最终 DMG；
   macOS 26.6 实机证据必须与该 DMG 的字节数和 SHA-256 完全匹配，恢复运行后才允许创建
   GitHub Release 与更新 Pages appcast。
 
 ## 当前源码验证结果
 
-- 纯 Python 确定性测试：138/138 通过。
+- 纯 Python 确定性测试：141/141 通过。
 - `git diff --check`：通过。
 - 当前工作树已重建 Apple Development 签名开发包 `0.2.0 (2026080401)`，最低系统
   `26.0`、channel `beta`，深层 `codesign --verify --deep --strict` 通过；该包不是正式
