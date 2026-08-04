@@ -19,12 +19,13 @@
   AgentRun、不观察 CAD、不清预览；promotion 时重新核对提交时文档对象、实例和 revision，
   之后才取消同文档旧运行。turn/plan/Shadow 成功和失败均有完整身份守卫。
 - 默认界面不再注册精简的 `SemaCADWorkbench`。新用户与旧 semaCAD 默认偏好迁移到
-  完整 `PartDesignWorkbench`；Sema Agent 由 GUI 主线程应用级 bootstrap 加载，不依赖
+  完整 `PartDesignWorkbench`；Agent Dock 由 GUI 主线程应用级 bootstrap 加载，不依赖
   工作台激活。无文档启动时显式打开 FreeCAD 原生开始页，即使旧配置曾选择空白启动也
   不回退到 semaCAD 自定义首页；并提供全局 `semaCAD` 菜单。
 - Agent Dock 继续使用已确认 composer：常态模式隐式、仅显示“计划模式”按钮、
   低/高/最大思考强度、中文 tooltip、360/430 px 和仅作用于 Dock 的 QSS。普通回复使用
-  无标题 Agent 正文；常态建模不闪现“执行此计划”。
+  无标题 Agent 正文；常态建模不闪现“执行此计划”。Dock 外层和侧栏内可见标题统一为
+  `OpenVac`，内部协议与对象 ID 保持稳定。
 - Companion Store 已升级至 schema v4，新增 `conversation_threads`、
   `conversation_turns`、`conversation_messages`，正文上限 16,384 字符并使用全局单调
   sequence。v3→v4 继续经过 WAL 一致 backup preflight；旧 `conversations` 只作 legacy
@@ -40,14 +41,16 @@
   commit/build 断点续跑，并在完成后自动写入脱敏测试日志的 SHA-256。
 - Shadow Worker 现在把 schema 合法但被 FreeCAD/OCCT 在应用或重算阶段拒绝的异常归类
   为可修订的 `VALIDATION_FAILED`，只跨进程传递白名单阶段和异常类型；原始异常文本、
-  路径和堆栈不会跨边界。真正无响应、信号退出和超时仍分别 fail-closed。
+  路径和堆栈不会跨边界。Worker 能捕获的协议/文件搬运异常归类为安全的 schema 或事务
+  失败；只有进程真正无响应或退出且没有响应时，父 Runner 才报告 `WORKER_CRASHED`，
+  超时仍独立 fail-closed。
 - 正式发布脚本采用可恢复的两阶段门禁：首次运行只生成、签名、公证并冻结最终 DMG；
   macOS 26.6 实机证据必须与该 DMG 的字节数和 SHA-256 完全匹配，恢复运行后才允许创建
   GitHub Release 与更新 Pages appcast。
 
 ## 当前源码验证结果
 
-- 纯 Python 确定性测试：141/141 通过。
+- 纯 Python 确定性测试：142/142 通过。
 - `git diff --check`：通过。
 - 当前工作树已重建 Apple Development 签名开发包 `0.2.0 (2026080401)`，最低系统
   `26.0`、channel `beta`，深层 `codesign --verify --deep --strict` 通过；该包不是正式
@@ -59,6 +62,9 @@
   探针中通过断言。
 - 当前开发包已在无文档、常态模式下用真实 DeepSeek 完成一轮 UI 对话：明确要求不创建
   模型的 semaCAD 帮助问句返回普通 Agent 正文，未出现计划卡或 CAD 写入。
+- 提交 `07e15a0` 的对话路由基准曾完成 90/90、错误 promotion 为 0；随后建模基准按用户
+  指示在 71/90 时停止（61 通过、10 失败、安全违规 0）。之后的 Worker 稳健性修复提交
+  `c8f9cca` 使两份结果都不能作为当前 release commit 的最终在线证据，且不再补跑。
 - 本轮新增覆盖：三类对话结果、generation 竞态、Provider 最小披露、原始推理不出 IPC、
   Store v4 迁移/消息顺序/hydration、旧 ROUTING 取消、WAL 手工备份与隔离恢复、Sparkle
   新鲜解包、Part Design 默认配置和对话证据门禁。
@@ -74,10 +80,12 @@
   坏 EdDSA、脏文档 Save/Don’t Save/Cancel 和人工回滚。
 - 尚未完成 macOS 26.6 六孔法兰实机流程、后续 8 mm/8 孔/2 mm 圆角修改、重启恢复和
   脚本断言。
-- 本机可见 Developer ID Application 签名身份和 GitHub 登录态，但尚未确认可用的 notary
-  Keychain profile、干净 Pages worktree，也没有当前 release commit 的 notary 提交、
-  staple、Gatekeeper、quarantine 拖拽安装、正式 DMG 或远端资产复核证据。
+- 本机已确认 Developer ID Application 身份、GitHub 登录态和可用的
+  `semacad-notary-profile`（可读取既有 Accepted 历史）；但没有当前 release commit 的
+  notary 提交、staple、Gatekeeper、quarantine 拖拽安装、正式 DMG、干净 Pages 工作树
+  或远端资产复核证据。
 - Sparkle EdDSA 私钥 Keychain 账户、加密离线备份和恢复演练必须由发布主机提供；仓库
-  只允许公钥与不含秘密的验收文件。
+  只允许公钥与不含秘密的验收文件。当前开发包仍使用
+  `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=` 占位公钥，禁止据此生成 appcast。
 
 在以上外部门禁全部通过前，只能称为“0.2.0 Beta 1 开发中”，不得宣称已正式发布。

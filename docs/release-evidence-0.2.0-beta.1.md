@@ -6,7 +6,7 @@
 
 - App：`dist/semaCAD.app`
 - 版本：`0.2.0`（界面 `0.2.0 Beta 1`）
-- build：`2026080301`
+- build：`2026080401`
 - channel：`beta`
 - 最低系统：`26.0`
 - 架构：Apple Silicon arm64
@@ -27,12 +27,16 @@
 
 ## 缺失
 
-- DeepSeek low/high/max 各 30 个当前结果；
+- DeepSeek low/high/max 各 30 个当前 release commit 的完整结果（本轮按用户指示停止在
+  71/90，不作为发布证据）；
 - 两个递增 build 的签名、公证 Sparkle staging 证据；
 - macOS 26.6 六孔法兰实机验收；
 - 正式 EdDSA Keychain 账户、加密离线备份和恢复演练；
-- Developer ID、DMG 公证、staple、Gatekeeper 与 quarantine 安装；
+- 正式 Developer ID 签名包、DMG 公证、staple、Gatekeeper 与 quarantine 安装；
 - 最终 DMG 大小/SHA-256、不可变 GitHub Release 和签名 Pages appcast。
 
 只有 `scripts/verify_beta_evidence.py` 和完整 `scripts/release_beta.sh` 都成功后，
 本文件才可记录“0.2.0 Beta 1，macOS 26 only”正式发行结果。
+
+本机已确认 Developer ID Application 身份、GitHub 登录态与可用 notary Keychain
+profile；这些可用凭据不等同于当前 commit 已完成正式签名、公证或发布。
