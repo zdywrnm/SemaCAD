@@ -28,6 +28,15 @@ class SparkleIntegrationTests(unittest.TestCase):
         self.assertIn("[NSThread isMainThread]", bridge)
         self.assertIn("shouldPostponeRelaunchForUpdate", bridge)
         self.assertIn("allowedChannelsForUpdater", bridge)
+        self.assertIn("dladdr", bridge)
+        self.assertIn("_NSGetExecutablePath", bridge)
+        self.assertIn("bundle.bundleIdentifier", bridge)
+        self.assertIn('objectForInfoDictionaryKey:@"CFBundleVersion"', bridge)
+        self.assertLess(
+            bridge.index("dladdr"),
+            bridge.index("arguments.firstObject"),
+            "the bridge image must be preferred over launcher-controlled argv[0]",
+        )
         self.assertNotIn("downloadTask", bridge)
 
     def test_python_service_is_only_a_narrow_bridge_client(self) -> None:

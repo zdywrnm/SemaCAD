@@ -3,7 +3,11 @@
 #import <AppKit/AppKit.h>
 #import <Sparkle/Sparkle.h>
 
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+
 #include <string>
+#include <vector>
 
 namespace {
 std::string gLastError;
@@ -17,20 +21,73 @@ bool requireMainThread()
     return false;
 }
 
-NSBundle *semaCADHostBundle()
+NSBundle *validatedApplicationBundleAtOrAbovePath(NSString *path)
 {
-    NSString *executable = [NSProcessInfo processInfo].arguments.firstObject;
-    if (executable.length == 0) {
+    if (path.length == 0) {
         return nil;
     }
-    NSURL *cursor = [NSURL fileURLWithPath:executable].URLByDeletingLastPathComponent;
+
+    NSString *canonicalPath = path.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    BOOL isDirectory = NO;
+    BOOL exists = [[NSFileManager defaultManager]
+        fileExistsAtPath:canonicalPath
+             isDirectory:&isDirectory];
+    NSURL *cursor = [NSURL fileURLWithPath:canonicalPath isDirectory:exists && isDirectory];
+    if (!exists || !isDirectory) {
+        cursor = cursor.URLByDeletingLastPathComponent;
+    }
+
     while (cursor.path.length > 1) {
         if ([cursor.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame) {
-            return [NSBundle bundleWithURL:cursor];
+            NSBundle *bundle = [NSBundle bundleWithURL:cursor];
+            NSString *identifier = bundle.bundleIdentifier;
+            NSString *build = [[bundle objectForInfoDictionaryKey:@"CFBundleVersion"] description];
+            if (identifier.length > 0 && build.length > 0) {
+                return bundle;
+            }
         }
         cursor = cursor.URLByDeletingLastPathComponent;
     }
     return nil;
+}
+
+NSBundle *semaCADHostBundle()
+{
+    // The Qt launcher replaces the conventional Contents/MacOS process with
+    // semaCAD's inner CAD executable. Resolve the image that contains this
+    // bridge first; it remains inside Contents/Frameworks regardless of which
+    // executable currently owns the process.
+    Dl_info imageInfo = {};
+    if (dladdr(reinterpret_cast<const void *>(&semaCADHostBundle), &imageInfo) != 0
+        && imageInfo.dli_fname != nullptr) {
+        NSBundle *bundle = validatedApplicationBundleAtOrAbovePath(
+            [NSString stringWithUTF8String:imageInfo.dli_fname]
+        );
+        if (bundle != nil) {
+            return bundle;
+        }
+    }
+
+    // Keep the actual process image as a defensive fallback for unusual test
+    // loaders where dladdr cannot report the bridge image.
+    uint32_t executableSize = 0;
+    _NSGetExecutablePath(nullptr, &executableSize);
+    if (executableSize > 0) {
+        std::vector<char> executable(executableSize);
+        if (_NSGetExecutablePath(executable.data(), &executableSize) == 0) {
+            NSBundle *bundle = validatedApplicationBundleAtOrAbovePath(
+                [NSString stringWithUTF8String:executable.data()]
+            );
+            if (bundle != nil) {
+                return bundle;
+            }
+        }
+    }
+
+    // argv[0] is intentionally last: the launcher is allowed to rewrite it.
+    return validatedApplicationBundleAtOrAbovePath(
+        [NSProcessInfo processInfo].arguments.firstObject
+    );
 }
 }
 
@@ -89,9 +146,14 @@ int semacad_updater_initialize(
             NSBundle *hostBundle = semaCADHostBundle();
             if (hostBundle == nil) {
                 gUpdaterDelegate = nil;
-                gLastError = "Unable to locate the semaCAD application bundle";
+                gLastError = "Unable to locate a valid semaCAD application bundle with identifier and build";
                 return -3;
             }
+            NSLog(
+                @"semaCAD updater host bundle %@ build %@",
+                hostBundle.bundleIdentifier,
+                [hostBundle objectForInfoDictionaryKey:@"CFBundleVersion"]
+            );
             gUpdaterDelegate.userDriver = [[SPUStandardUserDriver alloc]
                 initWithHostBundle:hostBundle
                 delegate:nil];
