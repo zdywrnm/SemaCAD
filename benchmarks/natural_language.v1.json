@@ -1,8 +1,8 @@
 {
-  "schemaVersion": "semacad.natural-language-benchmark.v1",
+  "schemaVersion": "semacad.natural-language-benchmark.v2",
   "provider": "deepseek",
   "model": "deepseek-v4-flash",
-  "requiredRuns": 3,
+  "requiredReasoningEfforts": ["low", "high", "max"],
   "cases": [
     {
       "id": "new-01",

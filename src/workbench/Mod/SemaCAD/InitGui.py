@@ -21,28 +21,30 @@ if VENDOR_DIR.is_dir() and str(VENDOR_DIR) not in sys.path:
 FREECAD_SIMPLIFIED_CHINESE = "Chinese (Simplified)"
 LEGACY_SEMACAD_LANGUAGE_DEFAULTS = {"", "Simplified Chinese"}
 
-
-def ensure_freecad_simplified_chinese_default() -> None:
-    """Migrate only semaCAD's missing or invalid legacy language default."""
-
-    preferences = App.ParamGet("User parameter:BaseApp/Preferences/General")
-    current = preferences.GetString("Language", "")
-    if current not in LEGACY_SEMACAD_LANGUAGE_DEFAULTS:
-        return
-    preferences.SetString("Language", FREECAD_SIMPLIFIED_CHINESE)
-    # Existing 0.1.0 users already have the invalid legacy value persisted.
-    # Refresh FreeCAD's upstream translators immediately so they do not need a
-    # second restart after the one-time migration.
-    Gui.updateLocale()
-
 class SemaCADWorkbench(Workbench):
     MenuText = "semaCAD"
     ToolTip = "中文智能参数化建模工作区"
 
+    @staticmethod
+    def ensure_freecad_simplified_chinese_default() -> None:
+        """Migrate only semaCAD's missing or invalid legacy language default.
+
+        FreeCAD executes InitGui with separate globals and locals. Keeping this
+        helper on the persisted Workbench class avoids a later global lookup
+        for a name that only existed in the transient exec locals.
+        """
+
+        preferences = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        current = preferences.GetString("Language", "")
+        if current not in {"", "Simplified Chinese"}:
+            return
+        preferences.SetString("Language", "Chinese (Simplified)")
+        Gui.updateLocale()
+
     def Initialize(self):
         from semacad_ui.commands import register_commands
 
-        ensure_freecad_simplified_chinese_default()
+        self.ensure_freecad_simplified_chinese_default()
         register_commands()
         self.appendToolbar(
             "semaCAD",

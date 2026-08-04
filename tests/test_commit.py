@@ -10,7 +10,12 @@ from semacad_core.commit import SafeCommitCoordinator, ValidationReport
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
 from semacad_core.protocol import CandidatePlan, Operation, PreviewBundle, SemaSnapshot
-from semacad_core.store import CompanionStore
+from semacad_core.store import CompanionStore, preflight_store
+
+
+def open_store(root: Path) -> CompanionStore:
+    preflight = preflight_store(root, build_id="dev")
+    return CompanionStore(root, preflight=preflight)
 
 
 class FakeAdapter:
@@ -113,7 +118,7 @@ class CommitTests(unittest.TestCase):
 
     def test_commit_is_exactly_once(self) -> None:
         manifest, preview = fixture()
-        store = CompanionStore(self.root / "store")
+        store = open_store(self.root / "store")
         approval = ApprovalService(secret=b"d" * 32)
         adapter = FakeAdapter(self.root, manifest.document_instance_id, manifest.base_fingerprint, "c" * 64)
         adapter.expected_base = manifest.base_fingerprint
@@ -132,7 +137,7 @@ class CommitTests(unittest.TestCase):
 
     def test_stale_document_is_blocked_before_checkpoint(self) -> None:
         manifest, preview = fixture()
-        store = CompanionStore(self.root / "store")
+        store = open_store(self.root / "store")
         approval = ApprovalService(secret=b"d" * 32)
         adapter = FakeAdapter(self.root, manifest.document_instance_id, "f" * 64, "c" * 64)
         adapter.expected_base = manifest.base_fingerprint
@@ -145,7 +150,7 @@ class CommitTests(unittest.TestCase):
 
     def test_shadow_mismatch_aborts_transaction(self) -> None:
         manifest, preview = fixture()
-        store = CompanionStore(self.root / "store")
+        store = open_store(self.root / "store")
         approval = ApprovalService(secret=b"d" * 32)
         adapter = FakeAdapter(self.root, manifest.document_instance_id, manifest.base_fingerprint, "e" * 64)
         adapter.expected_base = manifest.base_fingerprint
@@ -159,7 +164,7 @@ class CommitTests(unittest.TestCase):
 
     def test_unconfirmed_commit_performs_zero_writes(self) -> None:
         manifest, preview = fixture()
-        store = CompanionStore(self.root / "store")
+        store = open_store(self.root / "store")
         approval = ApprovalService(secret=b"d" * 32)
         adapter = FakeAdapter(self.root, manifest.document_instance_id, manifest.base_fingerprint, "c" * 64)
         coordinator = SafeCommitCoordinator(store, approval, adapter)
@@ -173,7 +178,7 @@ class CommitTests(unittest.TestCase):
 
     def test_failed_automatic_recovery_is_recorded_and_never_left_committing(self) -> None:
         manifest, preview = fixture()
-        store = CompanionStore(self.root / "store")
+        store = open_store(self.root / "store")
         approval = ApprovalService(secret=b"d" * 32)
 
         class RecoveryFailAdapter(FakeAdapter):

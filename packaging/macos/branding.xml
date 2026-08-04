@@ -13,7 +13,7 @@
   <StartWorkbench>SemaCADWorkbench</StartWorkbench>
   <ExeName>semaCAD</ExeName>
   <ExeVendor>semaCAD</ExeVendor>
-  <ExeVersion>0.1.0</ExeVersion>
+  <ExeVersion>0.2.0</ExeVersion>
   <AppDataSkipVendor>true</AppDataSkipVendor>
   <UserParameterTemplate>semacad-user.cfg</UserParameterTemplate>
 </Branding>

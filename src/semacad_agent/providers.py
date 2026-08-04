@@ -22,7 +22,8 @@ from semacad_core.recipes import RECIPE_NAMES, expand_recipe, recipe_tool
 
 DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions"
 DEFAULT_MODEL = "deepseek-v4-flash"
-DEFAULT_REASONING_EFFORT = "medium"
+DEFAULT_REASONING_EFFORT = "high"
+SUPPORTED_REASONING_EFFORTS = frozenset({"low", "high", "max"})
 MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_PROVIDER_PLANNING_SECONDS = 240.0
 MAX_PRELOADED_OPERATION_CONTRACTS = 8
@@ -429,9 +430,15 @@ class DeepSeekProvider:
         context: ProviderContext,
         messages: Sequence[Mapping[str, Any]] = (),
         thinking: bool = True,
+        reasoning_effort: str = DEFAULT_REASONING_EFFORT,
     ) -> ProviderReply:
         if not api_key:
             raise SemaError(ErrorCode.VALIDATION_FAILED, "DeepSeek API Key is not configured")
+        if reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "DeepSeek reasoning effort must be low, high, or max",
+            )
         system_message = {
             "role": "system",
             "content": (
@@ -525,7 +532,7 @@ class DeepSeekProvider:
             }
             if thinking:
                 payload["thinking"] = {"type": "enabled"}
-                payload["reasoning_effort"] = DEFAULT_REASONING_EFFORT
+                payload["reasoning_effort"] = reasoning_effort
             encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             http_request = request.Request(
                 self.endpoint,
@@ -534,7 +541,7 @@ class DeepSeekProvider:
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
-                    "User-Agent": "semaCAD/0.1",
+                    "User-Agent": "semaCAD/0.2",
                 },
             )
             try:

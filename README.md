@@ -4,13 +4,14 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 
 当前仓库是独立于 OpenVac Web 的桌面工程。几何与特征事实源始终是当前进程内的 `FreeCAD App::Document`；Agent、模型供应商和 Shadow Worker 都不能直接写正式文档。
 
-## 当前开发基线
+## 0.2.0 Beta 1 开发基线
 
-- 平台：Apple Silicon，macOS 14+
+- 平台：Apple Silicon，macOS 26.0+；macOS 14/15 和 Intel 不在本里程碑
 - CAD Runtime：FreeCAD 1.1.3（tag 与运行时版本双重锁定）
 - Agent Runtime：Python 3.11 helper
 - 首个正式 Provider：DeepSeek V4 Flash BYOK（Thinking + Tool Calls）
-- 发布：完整 Developer ID 签名、公证 DMG；初始 Beta 不自动更新
+- 更新：固定 Sparkle 2.9.5；默认每日检查，下载、安装和重启均需用户确认
+- 发布：完整 Developer ID 签名、公证 DMG + EdDSA 签名 appcast；不生成 delta
 - 登录：P0/Beta 不需要登录
 
 ## 本地验证
@@ -27,7 +28,9 @@ semaCAD 是基于 FreeCAD 1.1.3 完整 CAD Runtime 构建的中文、本地优�
 ./scripts/test_deepseek_benchmark.sh dist/semaCAD.app # 30 natural-language cases x 3
 ./scripts/verify_freecad_runtime.sh /Applications/FreeCAD.app --require-pristine
 ./scripts/verify_freecad_dmg.sh /path/to/FreeCAD_1.1.3-macOS-arm64-py311.dmg
-./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app "Apple Development: ..."
+./scripts/build_dev_app.sh /Volumes/FreeCAD/FreeCAD.app \
+  "Apple Development: ..." 0.2.0 2026080301 beta 26.0 \
+  "<Sparkle-public-EdDSA-key>"
 ```
 
 构建只接受资源封印完整的官方 FreeCAD.app；已运行过且生成 `__pycache__` 的安装副本不能作为可重复构建输入。`--require-pristine` 仅执行签名、架构和版本探测，不让 FreeCAD 的嵌入式 Python 加载脚本。官方 1.1.3 arm64 DMG 的 URL、大小和 SHA-256 固定在 `runtime/freecad.lock.json`。开发构建会复制纯净 FreeCAD.app 到 `dist/semaCAD.app`，再叠加 semaCAD Workbench、Agent Runtime、Shadow Worker 和品牌资源；不会修改 `/Applications/FreeCAD.app`。
@@ -37,10 +40,13 @@ App Sandbox 在当前 macOS 上要求证书签名，因此开发包使用本机 
 Developer ID：
 
 ```bash
-./scripts/sign_release.sh dist/semaCAD.app "Developer ID Application: ..."
-./scripts/create_dmg.sh dist/semaCAD.app artifacts/semaCAD.dmg \
+./scripts/sign_release.sh dist/semaCAD.app "Developer ID Application: ..." \
+  0.2.0 2026080301 beta 26.0 "<Sparkle-public-EdDSA-key>"
+./scripts/create_dmg.sh dist/semaCAD.app \
+  artifacts/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg \
   "Developer ID Application: ..."
-./scripts/notarize_dmg.sh artifacts/semaCAD.dmg semacad-notary-profile
+./scripts/notarize_dmg.sh \
+  artifacts/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg semacad-notary-profile
 ```
 
 公证脚本只接受预先保存在 macOS Keychain 的 `notarytool` profile，不接受明文 Apple 凭据。
@@ -72,10 +78,13 @@ semaCAD 私有对象都不会写入 FCStd。
 
 `test_deepseek_live.sh` 和 `test_deepseek_benchmark.sh` 会产生真实 API 费用，仅在
 操作者已明确配置测试 Key 时运行。它们从 macOS Keychain 读取凭据，日志不输出
-Key、原始 Provider 请求、推理内容或完整尺寸计划。2026-08-03 的 V4 Flash 正式
-基准完成 30 个自然语言正例各三次：81/90 通过，完成率 90%，达到 85% 门槛；
-9 次失败仍需优化，并且包含 Provider 与修订等待的 P95 381.682 秒不等同于本地
-Shadow Worker 性能。
+Key、原始 Provider 请求、推理内容或完整尺寸计划。0.2.0 Beta 1 必须重新执行
+`low/high/max` 各 30 个既定任务；旧版单一档位结果只保留为历史证据，不能替代
+新的 81/90 总门槛、每档 24/30 门槛和零越权写入要求。
+
+当前开发包和确定性门禁状态见 `docs/implementation-status.md`。正式发布脚本还会
+要求 DeepSeek 30×3、两个递增公证 build 的 Sparkle staging、macOS 26.6 六孔
+法兰实机验收和加密离线更新密钥备份四份证据；缺一项即停止在上传之前。
 
 当前逐项完成度与外部门禁见 `docs/v1-requirements-matrix.md`。
 

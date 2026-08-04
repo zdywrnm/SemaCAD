@@ -18,6 +18,6 @@
   },
   "target": {
     "architecture": "arm64",
-    "minimumMacOS": "14.0"
+    "minimumMacOS": "26.0"
   }
 }

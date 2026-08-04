@@ -19,12 +19,21 @@ if [[ -e "${DMG}" ]]; then
   exit 3
 fi
 
+PLIST="${APP}/Contents/Info.plist"
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
+MINIMUM_SYSTEM=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "${PLIST}")
+EXPECTED_NAME="semaCAD-${VERSION}-beta.1-macOS26-arm64.dmg"
+if [[ "${DMG:t}" != "${EXPECTED_NAME}" || "${MINIMUM_SYSTEM}" != "26.0" ]]; then
+  print -u2 "DMG must be named ${EXPECTED_NAME} and target macOS 26.0"
+  exit 4
+fi
+
 STAGING=$(mktemp -d -t semacad-dmg.XXXXXX)
 trap 'rm -rf "${STAGING}"' EXIT
 ditto "${APP}" "${STAGING}/semaCAD.app"
 ln -s /Applications "${STAGING}/Applications"
 hdiutil create \
-  -volname "semaCAD" \
+  -volname "semaCAD ${VERSION} Beta 1" \
   -srcfolder "${STAGING}" \
   -format UDZO \
   -imagekey zlib-level=9 \

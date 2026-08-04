@@ -32,6 +32,7 @@ class BrandingTests(unittest.TestCase):
         }
         self.assertEqual(fields["Application"], "semaCAD")
         self.assertEqual(fields["WindowTitle"], "semaCAD")
+        self.assertEqual(fields["ExeVersion"], "0.2.0")
         self.assertEqual(
             fields["SplashScreen"],
             "share/semaCAD/branding/semacad-splash.png",
@@ -100,7 +101,11 @@ class BrandingTests(unittest.TestCase):
             signing_call,
         )
         self.assertIn("bundle identifier is not com.semacad.desktop", verifier)
-        self.assertIn("bundle version is not numeric x.y.z", verifier)
+        self.assertIn("bundle version is not 0.2.0", verifier)
+        self.assertNotIn("VERSION=${3:-", signer)
+        self.assertNotIn("BUILD=${4:-", signer)
+        self.assertIn("LSMinimumSystemVersion ${MINIMUM_SYSTEM}", signer)
+        self.assertIn("development placeholder", verifier)
 
     def test_release_dmg_is_signed_before_notarization(self) -> None:
         creator = (ROOT / "scripts/create_dmg.sh").read_text(encoding="utf-8")
@@ -115,6 +120,16 @@ class BrandingTests(unittest.TestCase):
         self.assertIn("codesign --verify --verbose=2", creator)
         self.assertIn("--type open", notarizer)
         self.assertIn("context:primary-signature", notarizer)
+
+    def test_beta_release_is_fail_closed_until_all_external_evidence_exists(self) -> None:
+        release = (ROOT / "scripts/release_beta.sh").read_text(encoding="utf-8")
+        self.assertIn("verify_beta_evidence.py", release)
+        self.assertLess(release.index("verify_beta_evidence.py"), release.index("gh release create"))
+        self.assertLess(release.index("gh release download"), release.index("git -C \"${PAGES_WORKTREE}\" push"))
+        self.assertIn('rev-parse "${RELEASE_TAG}^{commit}"', release)
+        self.assertIn("Release tag is missing or does not point", release)
+        self.assertIn("--maximum-deltas 0", release)
+        self.assertIn("--maximum-versions 3", release)
 
 
 if __name__ == "__main__":

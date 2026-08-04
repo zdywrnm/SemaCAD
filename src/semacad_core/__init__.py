@@ -1,6 +1,8 @@
 """Trusted local protocol and commit core for semaCAD."""
 
 from .approval import ApprovalService
+from .agent_service import AgentApplicationService
+from .agent_state import AgentMode, AgentPhase, AgentRunState, ReasoningEffort, SafeAgentEvent
 from .canonical import canonical_bytes, canonical_hash, semantic_fingerprint
 from .errors import ErrorCode, SemaError
 from .protocol import (
@@ -19,6 +21,10 @@ from .protocol import (
 __all__ = [
     "ApprovalClaims",
     "ApprovalService",
+    "AgentApplicationService",
+    "AgentMode",
+    "AgentPhase",
+    "AgentRunState",
     "CandidatePlan",
     "CommitResult",
     "ErrorCode",
@@ -26,9 +32,11 @@ __all__ = [
     "OperationManifest",
     "PreviewBundle",
     "ProviderContext",
+    "ReasoningEffort",
     "SemaError",
     "SemaRef",
     "SemaSnapshot",
+    "SafeAgentEvent",
     "SnapshotObject",
     "canonical_bytes",
     "canonical_hash",

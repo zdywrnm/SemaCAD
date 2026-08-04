@@ -26,11 +26,12 @@ from semacad_core.canonical import normalize_quantity
 from semacad_core.operations import compile_manifest
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import CandidatePlan, Operation, ProviderContext
-from semacad_core.store import CompanionStore
+from semacad_core.store import CompanionStore, preflight_store
 from semacad_freecad.adapter import FreeCADDocumentAdapter
 from semacad_freecad.snapshot import build_snapshot
 from semacad_freecad.worker_runner import ShadowWorkerRunner
 from semacad_ui.controller import (
+    DocumentObserver,
     PlanSession,
     SemaCADController,
     controller as workbench_controller,
@@ -156,6 +157,11 @@ def main() -> None:
         time.sleep(0.025)
     assert workbench_controller._shadow_readiness_started
     assert workbench_controller._shadow_ready, workbench_controller._shadow_readiness_error
+    assert workbench_controller.updates.available, workbench_controller.updates.error
+    assert workbench_controller.updates.can_check_for_updates()
+    assert isinstance(
+        workbench_controller.updates.automatically_checks_for_updates(), bool
+    )
     gui_document = Gui.getDocument(document.Name)
     assert gui_document is not None
     Gui.getMainWindow().hide()
@@ -185,7 +191,32 @@ def main() -> None:
     )
     preview = worker.simulate(base_path, manifest, test_root / "preview")
 
-    store = CompanionStore(test_root / "store", build_id="gui-acceptance")
+    # Cross-process Shadow parity: replay the same manifest in the GUI runtime
+    # before touching the user's document so fingerprint drift is diagnosable.
+    parity_document = App.openDocument(str(base_path), True)
+    parity_adapter = FreeCADDocumentAdapter(
+        parity_document,
+        document_instance_id=document_id,
+        base_revision=0,
+        checkpoint_root=test_root / "parity-checkpoints",
+    )
+    parity_adapter.begin_transaction("semaCAD parity probe")
+    parity_adapter.apply_manifest(manifest)
+    parity_report = parity_adapter.validate_result(manifest)
+    assert parity_report.result_fingerprint == preview.preview_result_fingerprint
+    parity_state = parity_adapter._result_state("Body")
+    assert all("label" not in item and "diagnostics" not in item for item in parity_state["objects"])
+    parity_adapter.abort_transaction()
+    App.closeDocument(parity_document.Name)
+    App.setActiveDocument(document.Name)
+
+    store_root = test_root / "store"
+    store_preflight = preflight_store(store_root, build_id="gui-acceptance")
+    store = CompanionStore(
+        store_root,
+        build_id="gui-acceptance",
+        preflight=store_preflight,
+    )
     adapter = FreeCADDocumentAdapter(
         document,
         document_instance_id=document_id,
@@ -198,6 +229,18 @@ def main() -> None:
     controller._document_state[id(document)] = (document_id, 0)
     dock = AgentDock(controller, Gui.getMainWindow())
     Gui.getMainWindow().addDockWidget(QtCore.Qt.RightDockWidgetArea, dock)
+
+    # FreeCAD's observer sends the object (and optionally a property name),
+    # not a separate document argument, for object lifecycle callbacks.
+    observer_calls = []
+    observer = DocumentObserver(type("Recorder", (), {
+        "notify_document_changed": lambda _self, value: observer_calls.append(value)
+    })())
+    observed = type("Observed", (), {"Document": document})()
+    observer.slotCreatedObject(observed)
+    observer.slotChangedObject(observed, "Label")
+    observer.slotDeletedObject(observed)
+    assert observer_calls == [document, document, document]
 
     # Compile/Shadow diagnostics may be sent back for at most three model
     # revisions, but local paths and raw unexpected exception text must never
@@ -223,6 +266,27 @@ def main() -> None:
         provider_context=revision_context,
         original_prompt="创建零件",
         continuation=[],
+    )
+    revision_state = controller.agent.submit(
+        "创建零件",
+        "plan",
+        "high",
+        document_instance_id=document_id,
+        base_revision=0,
+        task_id=revision_task,
+    )
+    revision_state = controller.agent.accept_candidate(
+        revision_plan,
+        task_id=revision_task,
+        generation=0,
+        document_instance_id=document_id,
+        base_revision=0,
+        provider_revision=1,
+    )
+    controller.agent.execute_plan(
+        revision_task,
+        revision_state.candidate_revision,
+        revision_state.generation,
     )
     revision_requests = []
     real_runtime_request = controller.runtime_request
@@ -250,7 +314,7 @@ def main() -> None:
         dock,
     )
     assert len(revision_requests) == 1
-    assert revision_task not in controller._plan_sources
+    assert controller.agent.state(revision_task).phase.value == "BLOCKED"
     controller.runtime_request = real_runtime_request
     from pivy import coin  # noqa: F401 - registers SWIG scenegraph wrappers
 
@@ -269,6 +333,19 @@ def main() -> None:
     controller.confirm_preview(dock)
     application.processEvents()
     body = document.getObject("Body")
+    if body is None or body.Tip is not document.getObject("Pad"):
+        failed_record = store.get_operation(manifest.idempotency_key)
+        print(
+            "GUI_COMMIT_DIAGNOSTIC="
+            + repr(failed_record.result if failed_record is not None else None),
+            flush=True,
+        )
+        timeline_messages = [
+            label.text()
+            for label in dock.timeline.findChildren(QtWidgets.QLabel)
+            if label.text()
+        ]
+        print("GUI_TIMELINE_DIAGNOSTIC=" + repr(timeline_messages[-8:]), flush=True)
     assert body is not None and body.Tip is document.getObject("Pad")
     assert body.Tip.Shape.isValid() and len(body.Tip.Shape.Solids) == 1
     assert document.getObject("Sketch").FullyConstrained

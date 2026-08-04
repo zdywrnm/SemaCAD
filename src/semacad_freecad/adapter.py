@@ -127,11 +127,19 @@ class FreeCADDocumentAdapter:
 
     def _result_state(self, target_body: str) -> dict[str, object]:
         snapshot = self.snapshot()
-        objects = [
-            item.to_dict()
-            for item in snapshot.objects
-            if item.name == target_body or item.body_name == target_body
-        ]
+        objects = []
+        for item in snapshot.objects:
+            if item.name != target_body and item.body_name != target_body:
+                continue
+            payload = item.to_dict()
+            # Labels and diagnostic prose are presentation data. FreeCAD
+            # localizes auto-created Origin features from the GUI locale while
+            # the isolated Shadow Worker uses its own locale, even when both
+            # executions produced identical names, parameters and B-Reps.
+            # Exclude only those presentation fields from the safety hash.
+            payload.pop("label", None)
+            payload.pop("diagnostics", None)
+            objects.append(payload)
         return {
             "documentInstanceId": self.document_instance_id,
             "objects": objects,

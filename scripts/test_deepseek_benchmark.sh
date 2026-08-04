@@ -49,12 +49,19 @@ if [[ -n "${SEMACAD_DEEPSEEK_BENCHMARK_CASE:-}" ]]; then
   fi
   exit 0
 fi
-if ! rg -q '^SEMACAD_DEEPSEEK_BENCHMARK_DONE .*successRate=' "${LOG}"; then
+if ! rg -q '^SEMACAD_DEEPSEEK_BENCHMARK_DONE .*low=[0-9]+ high=[0-9]+ max=[0-9]+ safetyViolations=0 successRate=' "${LOG}"; then
   print -u2 "DeepSeek natural-language benchmark did not complete every required run; log=${LOG}; freecadStatus=${FREECAD_STATUS}"
   exit 6
 fi
 RATE=$(rg -o 'successRate=[0-9.]+' "${LOG}" | tail -1 | cut -d= -f2)
-if ! awk -v rate="${RATE}" 'BEGIN { exit !(rate >= 0.85) }'; then
-  print -u2 "DeepSeek natural-language benchmark is below 85 percent"
+if ! awk -v rate="${RATE}" 'BEGIN { exit !(rate >= 0.90) }'; then
+  print -u2 "DeepSeek natural-language benchmark is below 81/90"
   exit 4
 fi
+for EFFORT in low high max; do
+  PASSED=$(rg -o "${EFFORT}=[0-9]+" "${LOG}" | tail -1 | cut -d= -f2)
+  if (( PASSED < 24 )); then
+    print -u2 "DeepSeek ${EFFORT} benchmark is below 24/30"
+    exit 8
+  fi
+done

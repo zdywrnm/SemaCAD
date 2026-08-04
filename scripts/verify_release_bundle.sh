@@ -25,13 +25,24 @@ fi
 PLIST="${APP}/Contents/Info.plist"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")
 BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
+BUILD_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "${PLIST}")
+MINIMUM_SYSTEM=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "${PLIST}")
+CHANNEL=$(/usr/libexec/PlistBuddy -c "Print :SemaCADChannel" "${PLIST}")
 if [[ "${BUNDLE_ID}" != "com.semacad.desktop" ]]; then
   print -u2 "Release gate failed: bundle identifier is not com.semacad.desktop"
   exit 24
 fi
-if [[ "${BUNDLE_VERSION}" != <->.<->.<-> ]]; then
-  print -u2 "Release gate failed: bundle version is not numeric x.y.z"
+if [[ "${BUNDLE_VERSION}" != "0.2.0" ]]; then
+  print -u2 "Release gate failed: bundle version is not 0.2.0"
   exit 25
+fi
+if [[ "${BUILD_ID}" != <-> || ${#BUILD_ID} -ne 10 ]]; then
+  print -u2 "Release gate failed: build is not YYYYMMDDNN"
+  exit 27
+fi
+if [[ "${MINIMUM_SYSTEM}" != "26.0" || "${CHANNEL}" != "beta" ]]; then
+  print -u2 "Release gate failed: Beta 1 must be macOS 26.0 channel beta"
+  exit 28
 fi
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then
@@ -93,6 +104,65 @@ fi
 if ! file "${APP}/Contents/MacOS/FreeCAD" | rg -q 'arm64'; then
   print -u2 "Release gate failed: main executable is not arm64"
   exit 11
+fi
+SPARKLE="${APP}/Contents/Frameworks/Sparkle.framework"
+UPDATER="${SPARKLE}/Versions/B/Updater.app"
+AUTOUPDATE="${SPARKLE}/Versions/B/Autoupdate"
+BRIDGE="${APP}/Contents/Frameworks/libSemaCADUpdater.dylib"
+if [[ ! -d "${SPARKLE}" || ! -d "${UPDATER}" || ! -f "${AUTOUPDATE}" || ! -f "${BRIDGE}" ]]; then
+  print -u2 "Release gate failed: Sparkle framework components are incomplete"
+  exit 29
+fi
+if find "${SPARKLE}" -type d \( -name Installer.xpc -o -name Downloader.xpc \) \
+    -print -quit | grep -q .; then
+  print -u2 "Release gate failed: forbidden Sparkle XPC services are present"
+  exit 30
+fi
+for TARGET in "${AUTOUPDATE}" "${UPDATER}" "${SPARKLE}" "${BRIDGE}"; do
+  codesign --verify --strict --verbose=2 "${TARGET}"
+done
+if ! otool -L "${BRIDGE}" | rg -q '@rpath/Sparkle\.framework/Versions/B/Sparkle'; then
+  print -u2 "Release gate failed: updater bridge does not use the embedded Sparkle framework"
+  exit 31
+fi
+if ! file "${BRIDGE}" | rg -q 'arm64'; then
+  print -u2 "Release gate failed: updater bridge is not arm64"
+  exit 32
+fi
+EXPECTED_FEED=https://zdywrnm.github.io/SemaCAD/appcast-beta.xml
+ACTUAL_FEED=$(/usr/libexec/PlistBuddy -c "Print :SUFeedURL" "${PLIST}")
+if [[ "${ACTUAL_FEED}" != "${EXPECTED_FEED}" ]]; then
+  print -u2 "Release gate failed: Sparkle beta feed URL is invalid"
+  exit 33
+fi
+PUBLIC_ED_KEY=$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "${PLIST}")
+DEVELOPMENT_PLACEHOLDER='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+PUBLIC_KEY_BYTES=$(print -rn -- "${PUBLIC_ED_KEY}" | base64 -D 2>/dev/null | wc -c | tr -d ' ')
+if [[ "${PUBLIC_ED_KEY}" == "${DEVELOPMENT_PLACEHOLDER}" || "${PUBLIC_KEY_BYTES}" != "32" ]]; then
+  print -u2 "Release gate failed: Sparkle public EdDSA key is invalid or a development placeholder"
+  exit 37
+fi
+for SETTING in \
+  'SUEnableAutomaticChecks:true' \
+  'SUScheduledCheckInterval:86400' \
+  'SUAutomaticallyUpdate:false' \
+  'SUAllowsAutomaticUpdates:false' \
+  'SUEnableSystemProfiling:false' \
+  'SUEnableJavaScript:false' \
+  'SUVerifyUpdateBeforeExtraction:true' \
+  'SURequireSignedFeed:true' \
+  'SUSignedFeedFailureExpirationInterval:0'; do
+  KEY=${SETTING%%:*}
+  VALUE=${SETTING#*:}
+  if ! /usr/libexec/PlistBuddy -c "Print :${KEY}" "${PLIST}" | \
+      tr '[:upper:]' '[:lower:]' | rg -qx "${VALUE}"; then
+    print -u2 "Release gate failed: Sparkle setting ${KEY} is invalid"
+    exit 34
+  fi
+done
+if [[ -z "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "${PLIST}")" ]]; then
+  print -u2 "Release gate failed: Sparkle public EdDSA key is missing"
+  exit 35
 fi
 if [[ "${MODE}" == "--pre-notarization" ]]; then
   print "RELEASE_SIGNATURE_GATE_OK"

@@ -1,18 +1,31 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import os
 import sqlite3
 import tempfile
 import unittest
 
-from semacad_core.store import CompanionStore
+from semacad_core.agent_state import AgentMode, AgentRunState, ReasoningEffort
+from semacad_core.store import (
+    STORE_SCHEMA_VERSION,
+    CompanionStore,
+    StorePreflightResult,
+    preflight_store,
+    restore_store_backup,
+)
+
+
+def open_store(root: Path, *, build_id: str = "dev") -> CompanionStore:
+    preflight = preflight_store(root, build_id=build_id)
+    return CompanionStore(root, build_id=build_id, preflight=preflight)
 
 
 class StoreTests(unittest.TestCase):
     def test_conversation_can_be_saved_disabled_and_cleared(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            store = CompanionStore(Path(directory))
+            store = open_store(Path(directory))
             try:
                 store.save_conversation("doc-1", {"messages": [{"role": "user", "text": "高度 20 mm"}]})
                 enabled, state = store.load_conversation("doc-1")
@@ -43,7 +56,7 @@ class StoreTests(unittest.TestCase):
                 """
             )
             connection.close()
-            store = CompanionStore(root, build_id="migration-test")
+            store = open_store(root, build_id="migration-test")
             try:
                 columns = {
                     row[1] for row in store._connection.execute("PRAGMA table_info(documents)")
@@ -52,13 +65,158 @@ class StoreTests(unittest.TestCase):
                 self.assertTrue(
                     (root / "backups/metadata.migration-test.schema-1.sqlite").is_file()
                 )
+                manifest_path = root / "backups/metadata.migration-test.schema-1.manifest.json"
+                manifest = json.loads(manifest_path.read_bytes())
+                self.assertEqual(manifest["sourceSchema"], 1)
+                self.assertEqual(manifest["targetSchema"], STORE_SCHEMA_VERSION)
+                self.assertEqual(manifest["buildId"], "migration-test")
+                self.assertEqual(manifest["integrityResult"], "ok")
             finally:
                 store.close()
+
+    def test_preflight_backup_includes_uncheckpointed_wal_data(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "metadata.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA wal_autocheckpoint = 0")
+            connection.executescript(
+                """
+                CREATE TABLE conversations (
+                    document_instance_id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL,
+                    state_json BLOB NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 2;
+                """
+            )
+            connection.execute(
+                "INSERT INTO conversations VALUES ('wal-doc', 1, ?, 1)",
+                (b'{"messages":[{"role":"user","text":"WAL only"}]}',),
+            )
+            connection.commit()
+            self.assertTrue(Path(f"{database}-wal").is_file())
+            result = preflight_store(root, build_id="wal-test")
+            try:
+                backup = sqlite3.connect(result.backup_path)
+                self.assertEqual(
+                    backup.execute(
+                        "SELECT document_instance_id FROM conversations"
+                    ).fetchone()[0],
+                    "wal-doc",
+                )
+                self.assertEqual(backup.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                backup.close()
+            finally:
+                connection.close()
+
+    def test_v2_conversations_migrate_to_redacted_legacy_events_without_dropping_table(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "metadata.sqlite"
+            connection = sqlite3.connect(database)
+            connection.executescript(
+                """
+                CREATE TABLE conversations (
+                    document_instance_id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL,
+                    state_json BLOB NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                PRAGMA user_version = 2;
+                """
+            )
+            payload = {
+                "messages": [
+                    {"role": "user", "text": "创建法兰 token=secret-value"},
+                    {"role": "assistant", "text": "计划完成"},
+                    {"role": "assistant", "reasoning_content": "raw chain"},
+                ]
+            }
+            connection.execute(
+                "INSERT INTO conversations VALUES ('legacy-doc', 1, ?, 123)",
+                (json.dumps(payload).encode("utf-8"),),
+            )
+            connection.commit()
+            connection.close()
+
+            store = open_store(root, build_id="legacy-test")
+            try:
+                runs = store.list_agent_runs("legacy-doc")
+                self.assertEqual(len(runs), 1)
+                events = store.list_agent_events(runs[0].task_id)
+                self.assertEqual([event.event_type for event in events], ["legacy_user", "legacy_assistant"])
+                self.assertNotIn("secret-value", events[0].message)
+                self.assertNotIn("raw chain", " ".join(event.message for event in events))
+                self.assertIsNotNone(store.load_conversation("legacy-doc"))
+            finally:
+                store.close()
+
+    def test_agent_run_persists_only_safe_projection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = open_store(Path(directory))
+            try:
+                state = AgentRunState.start(
+                    task_id="task-safe",
+                    document_instance_id="doc-safe",
+                    base_revision=7,
+                    prompt="创建法兰 Authorization: Bearer private-token",
+                    mode=AgentMode.DIRECT,
+                    reasoning_effort=ReasoningEffort.MAX,
+                )
+                store.save_agent_run(state)
+                record = store.get_agent_run("task-safe")
+                self.assertIsNotNone(record)
+                self.assertEqual(record.mode, AgentMode.DIRECT)
+                self.assertEqual(record.reasoning_effort, ReasoningEffort.MAX)
+                self.assertNotIn("private-token", record.prompt)
+                events = store.list_agent_events("task-safe")
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0].message, "正在生成计划")
+                columns = {
+                    row[1] for row in store._connection.execute("PRAGMA table_info(agent_events)")
+                }
+                self.assertNotIn("reasoning_content", columns)
+                self.assertNotIn("approval_token", columns)
+            finally:
+                store.close()
+
+    def test_restore_preserves_current_database_before_compatible_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_database = root / "metadata.sqlite"
+            connection = sqlite3.connect(old_database)
+            connection.execute("CREATE TABLE marker(value TEXT)")
+            connection.execute("INSERT INTO marker VALUES ('old')")
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+            connection.close()
+            preflight = preflight_store(root, build_id="restore-source")
+            backup_path = preflight.backup_path
+
+            store = CompanionStore(root, build_id="restore-source", preflight=preflight)
+            store._connection.execute("CREATE TABLE current_marker(value TEXT)")
+            store._connection.execute("INSERT INTO current_marker VALUES ('current')")
+            store.close()
+
+            recovery = restore_store_backup(root, backup_path, build_id="restore-test")
+            self.assertTrue(recovery.is_file())
+            preserved = sqlite3.connect(recovery)
+            self.assertEqual(
+                preserved.execute("SELECT value FROM current_marker").fetchone()[0], "current"
+            )
+            preserved.close()
+            restored = sqlite3.connect(root / "metadata.sqlite")
+            self.assertEqual(restored.execute("SELECT value FROM marker").fetchone()[0], "old")
+            self.assertEqual(restored.execute("PRAGMA user_version").fetchone()[0], 1)
+            restored.close()
 
     def test_retention_keeps_twenty_confirmed_commits_and_all_pinned_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            store = CompanionStore(root)
+            store = open_store(root)
             try:
                 for index in range(22):
                     operation_id = f"operation-{index:02d}"
@@ -103,7 +261,7 @@ class StoreTests(unittest.TestCase):
     def test_incomplete_operation_opens_a_writable_recovery_copy(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            store = CompanionStore(root)
+            store = open_store(root)
             try:
                 checkpoint = store.checkpoint_root / "pre.FCStd"
                 checkpoint.write_bytes(b"checkpoint")
@@ -145,5 +303,20 @@ class StoreTests(unittest.TestCase):
             connection.close()
             before = database.read_bytes()
             with self.assertRaisesRegex(RuntimeError, "newer than supported"):
-                CompanionStore(root)
+                preflight_store(root, build_id="newer-test")
+            self.assertEqual(database.read_bytes(), before)
+
+    def test_constructor_never_performs_a_missing_preflight_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "metadata.sqlite"
+            connection = sqlite3.connect(database)
+            connection.execute("PRAGMA user_version = 2")
+            connection.close()
+            before = database.read_bytes()
+            claimed = StorePreflightResult(
+                2, STORE_SCHEMA_VERSION, "dev", None, None, None, "ok"
+            )
+            with self.assertRaisesRegex(RuntimeError, "migrated by preflight"):
+                CompanionStore(root, preflight=claimed)
             self.assertEqual(database.read_bytes(), before)

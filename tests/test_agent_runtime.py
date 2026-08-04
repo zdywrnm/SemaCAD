@@ -95,7 +95,11 @@ def base_pad_pocket_recipe_arguments() -> dict[str, object]:
 
 
 class FakeProvider:
-    def plan(self, **_: object) -> ProviderReply:
+    def __init__(self) -> None:
+        self.params: dict[str, object] = {}
+
+    def plan(self, **params: object) -> ProviderReply:
+        self.params = params
         plan = CandidatePlan(
             task_id="task-1",
             summary="需要补充尺寸",
@@ -204,13 +208,42 @@ class AgentRuntimeTests(unittest.TestCase):
         )
 
     def test_provider_plan_returns_only_validated_candidate(self) -> None:
-        service = AgentRuntimeService(MemoryCredentialStore({"deepseek": "secret"}), {"deepseek": FakeProvider()})
+        provider = FakeProvider()
+        service = AgentRuntimeService(MemoryCredentialStore({"deepseek": "secret"}), {"deepseek": provider})
         result = service.dispatch(
             "provider.plan",
             {"provider": "deepseek", "prompt": "做一个零件", "context": context().to_dict()},
         )
         self.assertEqual(result["candidatePlan"]["taskId"], "task-1")
         self.assertEqual(result["candidatePlan"]["clarificationQuestions"], ["凸台高度是多少？"])
+        self.assertEqual(provider.params["reasoning_effort"], "high")
+
+    def test_provider_plan_accepts_only_documented_flash_efforts(self) -> None:
+        provider = FakeProvider()
+        service = AgentRuntimeService(MemoryCredentialStore({"deepseek": "secret"}), {"deepseek": provider})
+        for effort in ("low", "high", "max"):
+            service.dispatch(
+                "provider.plan",
+                {
+                    "provider": "deepseek",
+                    "prompt": "做一个零件",
+                    "context": context().to_dict(),
+                    "reasoningEffort": effort,
+                },
+            )
+            self.assertEqual(provider.params["reasoning_effort"], effort)
+        for effort in ("medium", "xhigh", "unknown"):
+            with self.assertRaises(SemaError) as caught:
+                service.dispatch(
+                    "provider.plan",
+                    {
+                        "provider": "deepseek",
+                        "prompt": "做一个零件",
+                        "context": context().to_dict(),
+                        "reasoningEffort": effort,
+                    },
+                )
+            self.assertEqual(caught.exception.code, ErrorCode.INVALID_SCHEMA)
 
     def test_preview_adapter_never_uses_network(self) -> None:
         with self.assertRaises(SemaError) as caught:
@@ -295,8 +328,49 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(reply.continuation_messages[-1]["role"], "tool")
         self.assertEqual(reply.continuation_messages[-1]["tool_call_id"], "call-1")
         self.assertEqual(captured["body"]["thinking"], {"type": "enabled"})
-        self.assertEqual(captured["body"]["reasoning_effort"], "medium")
+        self.assertEqual(captured["body"]["reasoning_effort"], "high")
         self.assertEqual(captured["timeout"], 90.0)
+
+    def test_deepseek_transmits_each_supported_reasoning_effort(self) -> None:
+        raw = {
+            "choices": [{"message": {
+                "content": "",
+                "reasoning_content": "private",
+                "tool_calls": [{
+                    "id": "plan",
+                    "type": "function",
+                    "function": {
+                        "name": "propose_candidate_plan",
+                        "arguments": json.dumps(create_body_candidate()),
+                    },
+                }],
+            }}]
+        }
+        captured: list[dict[str, object]] = []
+
+        def opener(req, timeout):
+            captured.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(raw)
+
+        provider = DeepSeekProvider(opener=opener)
+        for effort in ("low", "high", "max"):
+            provider.plan(
+                api_key="secret",
+                prompt="创建 Body",
+                context=create_body_context(),
+                reasoning_effort=effort,
+            )
+        self.assertEqual(
+            [item["reasoning_effort"] for item in captured],
+            ["low", "low", "high", "high", "max", "max"],
+        )
+        with self.assertRaises(SemaError):
+            provider.plan(
+                api_key="secret",
+                prompt="创建 Body",
+                context=create_body_context(),
+                reasoning_effort="xhigh",
+            )
 
     def test_readonly_tool_round_replays_reasoning_content(self) -> None:
         candidate = {

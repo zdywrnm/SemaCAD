@@ -1,13 +1,13 @@
 # ADR-0003：使用 Sparkle 2 提供可选自动更新
 
-状态：已接受，待实现
+状态：已实现，待 staging 与发行验收
 
 ## 决策
 
 semaCAD 将集成经过精确版本和摘要锁定的 Sparkle 2，不自研具有应用替换权限的
 updater。保留用户主动触发的“检查新版本”，并在首次询问许可后允许定期后台
-检查。自动下载可以由用户单独开启；安装和重启前必须提示用户，并阻止在存在
-未保存 CAD 文档时静默退出。
+检查。0.2.0 Beta 1 不允许静默下载；下载、安装和重启始终由用户确认。安装重启
+前必须提示用户，并阻止在存在未保存 CAD 文档时静默退出。
 
 首个实现只分发完整 Apple Silicon 更新包，不生成 delta。更新包必须同时满足：
 
@@ -24,18 +24,29 @@ Worker 都不能触发、批准或修改更新。
 下载页继续保留当前版和前两个已公证版本，以支持人工回滚。自动更新失败不得
 破坏当前可启动 App，也不得删除用户文档、checkpoint 或 Companion Store。
 
-## 实现门禁
+## 已实现
+
+- 固定 Sparkle 2.9.5 归档大小和 SHA-256；
+- 主线程 ObjC++ 桥使用 `SPUUpdater` 的显式 host/application bundle 初始化器和
+  `SPUStandardUserDriver`；FreeCAD launcher 的实际进程不具备可用 main bundle，
+  因此不能采用只针对 main bundle 的 `SPUStandardUpdaterController`；
+- 非沙箱拓扑移除 Installer/Downloader XPC Service，保留并签名 Autoupdate、
+  Updater.app、Framework、桥与主 App；
+- 固定 beta feed、每日检查、禁用系统画像/JavaScript/自动安装并强制签名 feed；
+- Python 只暴露窄桥，Agent Runtime、Provider 和 Shadow Worker 无更新权限；
+- FreeCAD 原生关闭流程负责所有打开、未命名和编辑中文档的保存/不保存/取消；
+- 发布脚本只在不可变 Release 资产远端大小和哈希匹配后更新 Pages appcast。
+
+## 剩余发行门禁
 
 - 确定正式 HTTPS appcast 和发布资产地址；
 - 生成并备份 Sparkle EdDSA 密钥，记录公钥轮换流程；
-- 将 Sparkle Framework、Updater helper/XPC 从内向外纳入 Developer ID 签名；
-- 为 Qt/FreeCAD 主程序增加窄的本地 updater 适配层；
 - 覆盖手动检查、用户拒绝、无更新、下载失败、签名失败、离线、脏文档、安装、
   重启、升级迁移和回滚测试；
-- 重新完成公证、staple、Gatekeeper 和 macOS 14/15/26 干净安装验证。
+- 用两个递增 build 完成签名、公证、staple、Beta staging 更新和人工回滚；
+- 完成 macOS 26.6 实机验收。macOS 14/15 是后续独立兼容里程碑。
 
-在这些门禁全部完成前，产品仍只显示当前真实存在的手动下载页行为，不得把
-“自动更新”标记为已交付。
+在这些门禁全部完成前，不得发布 0.2 或把 Beta 间更新标记为已通过生产验收。
 
 ## 原因
 

@@ -19,7 +19,7 @@ from semacad_core.operations import compile_manifest
 from semacad_core.approval import ApprovalService
 from semacad_core.commit import SafeCommitCoordinator
 from semacad_core.protocol import CandidatePlan, Operation
-from semacad_core.store import CompanionStore
+from semacad_core.store import CompanionStore, preflight_store
 from semacad_freecad.adapter import FreeCADDocumentAdapter
 from semacad_freecad.snapshot import build_snapshot
 from semacad_freecad.worker_runner import ShadowWorkerRunner
@@ -152,7 +152,11 @@ def main() -> None:
     assert preview.preview_result_fingerprint
     assert any(item["name"] == "Pad" for item in preview.feature_diff)
 
-    store = CompanionStore(root / "companion")
+    store_root = root / "companion"
+    store = CompanionStore(
+        store_root,
+        preflight=preflight_store(store_root, build_id="dev"),
+    )
     approval = ApprovalService(secret=b"x" * 32)
     coordinator = SafeCommitCoordinator(store, approval, adapter)
     token = approval.mint(manifest, preview)

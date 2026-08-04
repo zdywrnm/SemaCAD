@@ -94,7 +94,7 @@ class AgentRuntimeClient:
             raise TimeoutError("Agent Runtime socket did not become ready")
         self.request(
             "hello",
-            {"clientVersion": "0.1.0", "protocolVersion": SCHEMA_VERSION},
+            {"clientVersion": "0.2.0", "protocolVersion": SCHEMA_VERSION},
             timeout_seconds=3.0,
         )
 

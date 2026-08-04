@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 APP=${1:-${REPO_DIR}/dist/semaCAD.app}
-EXECUTABLE="${APP}/Contents/Resources/bin/freecad"
+EXECUTABLE="${APP}/Contents/MacOS/FreeCAD"
 
 if [[ ! -x "${EXECUTABLE}" ]]; then
   print -u2 "semaCAD GUI executable is missing: ${EXECUTABLE}"

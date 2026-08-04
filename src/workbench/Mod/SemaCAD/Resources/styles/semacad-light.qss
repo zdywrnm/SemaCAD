@@ -43,14 +43,14 @@
   color: #687e82;
   font-size: 12px;
 }
-QGroupBox {
+#SemaCADHome QGroupBox {
   border: 1px solid #d5e1df;
   border-radius: 10px;
   margin-top: 12px;
   padding: 14px;
   font-weight: 600;
 }
-QGroupBox::title {
+#SemaCADHome QGroupBox::title {
   subcontrol-origin: margin;
   left: 12px;
   padding: 0 5px;
@@ -58,4 +58,170 @@ QGroupBox::title {
 QPushButton[semaRecent="true"] {
   color: #197d74;
   text-align: left;
+}
+
+#SemaCADAgentDock,
+#SemaCADAgentDock #SemaAgentContent,
+#SemaCADAgentDock #SemaAgentTimelineContent {
+  background: palette(window);
+  color: palette(window-text);
+}
+#SemaCADAgentDock #SemaAgentTitle {
+  color: palette(window-text);
+  font-size: 16px;
+  font-weight: 650;
+}
+#SemaCADAgentDock #SemaDocumentStatus,
+#SemaCADAgentDock #SemaAgentCardStage,
+#SemaCADAgentDock #SemaAgentTimelineTitle {
+  color: palette(window-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+#SemaCADAgentDock #SemaAgentTimeline {
+  border: 0;
+  background: palette(window);
+}
+#SemaCADAgentDock QFrame[timelineKind="user"] {
+  background: palette(alternate-base);
+  border: 1px solid palette(mid);
+  border-radius: 10px;
+}
+#SemaCADAgentDock QFrame[timelineKind="thinking"],
+#SemaCADAgentDock QFrame[timelineKind="diagnostic"] {
+  background: transparent;
+  border-left: 2px solid palette(mid);
+}
+#SemaCADAgentDock QFrame[timelineKind="error"] {
+  background: palette(base);
+  border: 1px solid #a63d40;
+  border-radius: 9px;
+}
+#SemaCADAgentDock QFrame[timelineKind="success"] {
+  background: palette(base);
+  border: 1px solid #2b766d;
+  border-radius: 9px;
+}
+#SemaCADAgentDock #SemaAgentTimelineBody,
+#SemaCADAgentDock #SemaAgentCardDetails,
+#SemaCADAgentDock #SemaAgentCardStatus {
+  color: palette(window-text);
+  font-size: 12px;
+}
+#SemaCADAgentDock #SemaAgentPlanCard {
+  background: palette(base);
+  border: 1px solid palette(mid);
+  border-radius: 11px;
+}
+#SemaCADAgentDock #SemaAgentCardSummary {
+  color: palette(window-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+#SemaCADAgentDock #SemaAgentComposer {
+  background: palette(base);
+  border: 1px solid palette(midlight);
+  border-radius: 22px;
+}
+#SemaCADAgentDock #SemaAgentPrompt {
+  background: transparent;
+  color: palette(text);
+  placeholder-text-color: palette(mid);
+  border: 0;
+  font-size: 15px;
+  padding: 1px 2px;
+  selection-background-color: palette(highlight);
+}
+#SemaCADAgentDock #SemaAgentReasoning,
+#SemaCADAgentDock #SemaAgentPlanMode,
+#SemaCADAgentDock #SemaAgentSettings,
+#SemaCADAgentDock #SemaAgentSend,
+#SemaCADAgentDock QPushButton {
+  min-height: 28px;
+}
+#SemaCADAgentDock #SemaAgentReasoning {
+  background: palette(window);
+  color: palette(text);
+  border: 1px solid palette(window);
+  border-radius: 14px;
+  min-width: 156px;
+  padding: 2px 8px;
+}
+#SemaCADAgentDock #SemaAgentPlanMode {
+  background: transparent;
+  color: palette(text);
+  border: 1px solid palette(midlight);
+  border-radius: 14px;
+  padding: 2px 10px;
+}
+#SemaCADAgentDock #SemaAgentSettings:hover,
+#SemaCADAgentDock #SemaAgentPlanMode:hover {
+  background: palette(alternate-base);
+  border-color: palette(mid);
+}
+#SemaCADAgentDock #SemaAgentReasoning:hover {
+  background: palette(midlight);
+  border-color: palette(mid);
+}
+#SemaCADAgentDock #SemaAgentSettings:pressed,
+#SemaCADAgentDock #SemaAgentPlanMode:pressed {
+  background: palette(midlight);
+  border-color: palette(dark);
+}
+#SemaCADAgentDock #SemaAgentReasoning:pressed {
+  background: palette(mid);
+  border-color: palette(dark);
+}
+#SemaCADAgentDock #SemaAgentPlanMode:checked {
+  background: palette(text);
+  color: palette(base);
+  border-color: palette(text);
+}
+#SemaCADAgentDock #SemaAgentSettings {
+  background: transparent;
+  color: palette(text);
+  border: 1px solid transparent;
+  border-radius: 16px;
+  font-size: 17px;
+  min-width: 28px;
+  max-width: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  padding: 0;
+}
+#SemaCADAgentDock #SemaAgentPrimaryAction {
+  background: palette(text);
+  color: palette(base);
+  border: 1px solid palette(text);
+}
+#SemaCADAgentDock #SemaAgentPrimaryAction {
+  border-radius: 7px;
+  padding: 4px 12px;
+}
+#SemaCADAgentDock #SemaAgentSend {
+  background: palette(mid);
+  color: palette(base);
+  border: 1px solid palette(mid);
+  border-radius: 15px;
+  font-size: 18px;
+  font-weight: 600;
+  min-width: 30px;
+  max-width: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  padding: 0;
+}
+#SemaCADAgentDock #SemaAgentSend:hover {
+  background: palette(dark);
+  border-color: palette(dark);
+}
+#SemaCADAgentDock #SemaAgentSend:pressed {
+  background: palette(shadow);
+  border-color: palette(shadow);
+}
+#SemaCADAgentDock #SemaAgentPrimaryAction:disabled,
+#SemaCADAgentDock #SemaAgentSend:disabled {
+  background: palette(mid);
+  color: palette(window-text);
+  border-color: palette(mid);
 }

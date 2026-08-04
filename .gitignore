@@ -4,6 +4,7 @@ __pycache__/
 .superpowers/
 .venv/
 .coverage
+.deps/
 build/
 dist/
 artifacts/

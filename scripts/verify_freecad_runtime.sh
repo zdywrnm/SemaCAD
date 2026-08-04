@@ -42,8 +42,10 @@ if [[ "${MODE}" == "--require-pristine" ]]; then
   exit 0
 fi
 
-if [[ "${VERSION_OUTPUT}" != "FreeCAD 1.1.3"* && "${VERSION_OUTPUT}" != "semaCAD 0.1.0"* ]]; then
-  print -u2 "Expected FreeCAD 1.1.3 or branded semaCAD 0.1.0, got: ${VERSION_OUTPUT}"
+if [[ "${VERSION_OUTPUT}" != "FreeCAD 1.1.3"* && \
+      "${VERSION_OUTPUT}" != "semaCAD 0.1.0"* && \
+      "${VERSION_OUTPUT}" != "semaCAD 0.2.0"* ]]; then
+  print -u2 "Expected FreeCAD 1.1.3 or a supported branded semaCAD runtime, got: ${VERSION_OUTPUT}"
   exit 4
 fi
 

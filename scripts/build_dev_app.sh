@@ -5,14 +5,20 @@ SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 SOURCE_APP=${1:-/Applications/FreeCAD.app}
 SIGN_IDENTITY=${2:-}
+VERSION=${3:-}
+BUILD_ID=${4:-}
+CHANNEL=${5:-}
+MINIMUM_SYSTEM=${6:-}
+SPARKLE_PUBLIC_ED_KEY=${7:-}
 DESTINATION="${REPO_DIR}/dist/semaCAD.app"
 RESOURCE_DIR="${DESTINATION}/Contents/Resources"
 MODULE_DIR="${RESOURCE_DIR}/Mod/SemaCAD"
 HELPER_BUNDLE="${DESTINATION}/Contents/Helpers/SemaCADShadowWorker.app"
 HELPER_EXECUTABLE="${HELPER_BUNDLE}/Contents/MacOS/semacad-shadow-worker"
 
-if [[ -z "${SIGN_IDENTITY}" ]]; then
-  print -u2 "usage: build_dev_app.sh /path/to/FreeCAD.app 'Apple Development: ...'"
+if [[ -z "${SIGN_IDENTITY}" || -z "${VERSION}" || -z "${BUILD_ID}" || \
+      -z "${CHANNEL}" || -z "${MINIMUM_SYSTEM}" || -z "${SPARKLE_PUBLIC_ED_KEY}" ]]; then
+  print -u2 "usage: build_dev_app.sh /path/to/FreeCAD.app 'Apple Development: ...' version build channel minimum-system sparkle-public-ed-key"
   print -u2 "A certificate-backed signature is required for App Sandbox on macOS."
   exit 2
 fi
@@ -72,9 +78,41 @@ PLIST="${DESTINATION}/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName semaCAD" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.dev" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile semacad.icns" "${PLIST}"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.1.0-dev" "${PLIST}" || \
-  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 0.1.0-dev" "${PLIST}"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 100" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${VERSION}" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_ID}" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion ${MINIMUM_SYSTEM}" "${PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string ${MINIMUM_SYSTEM}" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Add :SemaCADChannel string ${CHANNEL}" "${PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Set :SemaCADChannel ${CHANNEL}" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Add :SUFeedURL string https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Add :SUPublicEDKey string ${SPARKLE_PUBLIC_ED_KEY}" "${PLIST}" || \
+  /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey ${SPARKLE_PUBLIC_ED_KEY}" "${PLIST}"
+for ENTRY in \
+  'SUEnableAutomaticChecks bool YES' \
+  'SUScheduledCheckInterval integer 86400' \
+  'SUAutomaticallyUpdate bool NO' \
+  'SUAllowsAutomaticUpdates bool NO' \
+  'SUEnableSystemProfiling bool NO' \
+  'SUEnableJavaScript bool NO' \
+  'SUVerifyUpdateBeforeExtraction bool YES' \
+  'SURequireSignedFeed bool YES' \
+  'SUSignedFeedFailureExpirationInterval integer 0'; do
+  KEY=${ENTRY%% *}
+  REST=${ENTRY#* }
+  TYPE=${REST%% *}
+  VALUE=${REST#* }
+  /usr/libexec/PlistBuddy -c "Add :${KEY} ${TYPE} ${VALUE}" "${PLIST}" || \
+    /usr/libexec/PlistBuddy -c "Set :${KEY} ${VALUE}" "${PLIST}"
+done
+
+HELPER_PLIST="${HELPER_BUNDLE}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${HELPER_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_ID}" "${HELPER_PLIST}"
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion ${MINIMUM_SYSTEM}" "${HELPER_PLIST}"
+
+"${REPO_DIR}/scripts/embed_sparkle.sh" "${DESTINATION}"
 
 # App Sandbox rejects ad-hoc helper signatures.  Development builds therefore
 # require an Apple Development identity and use the same inside-out, hardened

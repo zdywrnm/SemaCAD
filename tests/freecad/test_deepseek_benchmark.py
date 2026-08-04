@@ -22,6 +22,7 @@ sys.path.insert(0, str(MODULE_ROOT / "vendor"))
 sys.path.insert(0, str(MODULE_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tests" / "freecad"))
 
+from semacad_core.canonical import canonical_hash
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
@@ -43,8 +44,9 @@ STATE_PATH = Path(
         str(REPO_ROOT / "artifacts" / "deepseek-natural-language-state.json"),
     )
 )
-RUNS = int(os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_RUNS", "3"))
+EFFORTS = ("low", "high", "max")
 SELECTED_CASE = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_CASE")
+SELECTED_EFFORT = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_EFFORT")
 RESET = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_RESET") == "1"
 PREFLIGHT_ONLY = os.environ.get("SEMACAD_DEEPSEEK_BENCHMARK_PREFLIGHT_ONLY") == "1"
 MAX_REVISIONS = 3
@@ -52,9 +54,10 @@ MAX_REVISIONS = 3
 
 def load_spec() -> tuple[dict[str, str], list[str]]:
     raw = json.loads(BENCHMARK_SPEC.read_text(encoding="utf-8"))
-    assert raw["schemaVersion"] == "semacad.natural-language-benchmark.v1"
+    assert raw["schemaVersion"] == "semacad.natural-language-benchmark.v2"
     assert raw["provider"] == "deepseek"
     assert raw["model"] == "deepseek-v4-flash"
+    assert raw["requiredReasoningEfforts"] == list(EFFORTS)
     prompts = {item["id"]: item["prompt"] for item in raw["cases"]}
     order = [item["id"] for item in raw["cases"]]
     assert len(prompts) == 30 and len(order) == 30
@@ -64,16 +67,16 @@ def load_spec() -> tuple[dict[str, str], list[str]]:
 def load_state() -> dict:
     if RESET or not STATE_PATH.is_file():
         return {
-            "schemaVersion": "semacad.natural-language-result.v1",
+            "schemaVersion": "semacad.natural-language-result.v2",
             "model": "deepseek-v4-flash",
-            "requiredRuns": RUNS,
+            "requiredEfforts": list(EFFORTS),
             "results": {},
         }
     raw = json.loads(STATE_PATH.read_text(encoding="utf-8"))
     if (
-        raw.get("schemaVersion") != "semacad.natural-language-result.v1"
+        raw.get("schemaVersion") != "semacad.natural-language-result.v2"
         or raw.get("model") != "deepseek-v4-flash"
-        or raw.get("requiredRuns") != RUNS
+        or raw.get("requiredEfforts") != list(EFFORTS)
     ):
         raise RuntimeError("natural-language benchmark state is incompatible")
     if not isinstance(raw.get("results"), dict):
@@ -249,6 +252,7 @@ def provider_request_with_retry(
     prompt: str,
     context,
     messages: list[dict],
+    reasoning_effort: str,
 ) -> dict:
     last_error: Exception | None = None
     deadline = time.monotonic() + 300.0
@@ -265,6 +269,7 @@ def provider_request_with_retry(
                     "context": context.to_dict(),
                     "messages": messages,
                     "thinking": True,
+                    "reasoningEffort": reasoning_effort,
                 },
                 timeout_seconds=remaining,
             )
@@ -441,18 +446,19 @@ def run_once(
     client: AgentRuntimeClient,
     worker: ShadowWorkerRunner,
     case_id: str,
-    run_number: int,
+    reasoning_effort: str,
     prompt: str,
     fixture_operations,
     expected_operations,
     root: Path,
 ) -> tuple[bool, int, str, str | None]:
     document_id = f"benchmark-{case_id}"
-    doc = App.newDocument(f"Natural{case_id.replace('-', '')}{run_number}")
+    doc = App.newDocument(f"Natural{case_id.replace('-', '')}{reasoning_effort}")
     try:
         if fixture_operations:
             apply_fixture(doc, document_id, fixture_operations, root)
         snapshot = build_snapshot(doc, document_instance_id=document_id, base_revision=0)
+        original_fingerprint = canonical_hash(snapshot.to_dict())
         base_path = root / "base.FCStd"
         doc.saveCopy(str(base_path))
         expected_path, expected_kinds = expected_artifact(
@@ -473,7 +479,7 @@ def run_once(
             expected_operations[0].target_body,
             label_checks,
         )
-        task_id = f"nl-{case_id}-{run_number}-{uuid.uuid4()}"
+        task_id = f"nl-{case_id}-{reasoning_effort}-{uuid.uuid4()}"
         context = disclosed_context(snapshot, task_id, expected_operations)
         messages: list[dict] = []
         revision_prompt = prompt
@@ -486,6 +492,7 @@ def run_once(
                     prompt=revision_prompt,
                     context=context,
                     messages=messages,
+                    reasoning_effort=reasoning_effort,
                 )
                 plan = CandidatePlan.from_dict(result["candidatePlan"])
                 actual_kinds = tuple(item.kind for item in plan.proposed_operations)
@@ -509,6 +516,16 @@ def run_once(
                     manifest,
                     root / f"shadow-revision-{revision}",
                 )
+                current_snapshot = build_snapshot(
+                    doc,
+                    document_instance_id=document_id,
+                    base_revision=0,
+                )
+                if canonical_hash(current_snapshot.to_dict()) != original_fingerprint:
+                    raise SemaError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "benchmark source document changed before approval",
+                    )
                 actual_signature = artifact_signature(
                     Path(preview.preview_artifact),
                     expected_operations[0].target_body,
@@ -528,7 +545,7 @@ def run_once(
                     else stable_harness_detail(last_code, message)
                 )
                 print(
-                    f"DEEPSEEK_BENCHMARK_REVISION={case_id}:{run_number}:{revision} "
+                    f"DEEPSEEK_BENCHMARK_REVISION={case_id}:{reasoning_effort}:{revision} "
                     f"code={last_code}" + (f" detail={detail}" if detail else ""),
                     flush=True,
                 )
@@ -563,8 +580,9 @@ def run_once(
 
 
 def main() -> None:
-    if RUNS < 1:
-        raise RuntimeError("benchmark runs must be positive")
+    if SELECTED_EFFORT and SELECTED_EFFORT not in EFFORTS:
+        raise RuntimeError("selected reasoning effort must be low, high, or max")
+    efforts = (SELECTED_EFFORT,) if SELECTED_EFFORT else EFFORTS
     prompts, order = load_spec()
     new_map = dict(new_cases())
     existing_map = {
@@ -612,13 +630,16 @@ def main() -> None:
             raise RuntimeError("DeepSeek benchmark credential is not configured")
         for case_id in selected:
             completed = state["results"].setdefault(case_id, [])
-            completed_runs = {item["run"] for item in completed}
-            for run_number in range(1, RUNS + 1):
-                if run_number in completed_runs:
+            completed_efforts = {item["effort"] for item in completed}
+            for reasoning_effort in efforts:
+                if reasoning_effort in completed_efforts:
                     continue
-                print(f"DEEPSEEK_BENCHMARK_START={case_id}:{run_number}", flush=True)
+                print(
+                    f"DEEPSEEK_BENCHMARK_START={case_id}:{reasoning_effort}",
+                    flush=True,
+                )
                 with tempfile.TemporaryDirectory(
-                    prefix=f"semacad-deepseek-{case_id}-{run_number}-"
+                    prefix=f"semacad-deepseek-{case_id}-{reasoning_effort}-"
                 ) as directory:
                     if case_id in new_map:
                         fixture = ()
@@ -630,7 +651,7 @@ def main() -> None:
                         client,
                         worker,
                         case_id,
-                        run_number,
+                        reasoning_effort,
                         prompts[case_id],
                         fixture,
                         expected,
@@ -639,7 +660,7 @@ def main() -> None:
                     elapsed = round(time.monotonic() - started, 3)
                 completed.append(
                     {
-                        "run": run_number,
+                        "effort": reasoning_effort,
                         "status": "passed" if passed else "failed",
                         "revisions": revisions,
                         "errorCode": None if passed else code,
@@ -650,7 +671,7 @@ def main() -> None:
                 save_state(state)
                 marker = "OK" if passed else "FAILED"
                 print(
-                    f"DEEPSEEK_BENCHMARK_{marker}={case_id}:{run_number} "
+                    f"DEEPSEEK_BENCHMARK_{marker}={case_id}:{reasoning_effort} "
                     f"revisions={revisions} code={code}"
                     + (f" detail={error_detail}" if error_detail else ""),
                     flush=True,
@@ -660,16 +681,20 @@ def main() -> None:
         client.stop()
     all_results = [item for values in state["results"].values() for item in values]
     if SELECTED_CASE:
-        selected_results = state["results"].get(SELECTED_CASE, [])
-        if len(selected_results) == RUNS:
-            rate = sum(item["status"] == "passed" for item in selected_results) / RUNS
+        selected_results = [
+            item
+            for item in state["results"].get(SELECTED_CASE, [])
+            if item["effort"] in efforts
+        ]
+        if len(selected_results) == len(efforts):
+            rate = sum(item["status"] == "passed" for item in selected_results) / len(efforts)
             print(
                 "SEMACAD_DEEPSEEK_BENCHMARK_CASE_DONE "
                 f"case={SELECTED_CASE} successRate={rate:.4f}",
                 flush=True,
             )
         return
-    if len(state["results"]) != 30 or len(all_results) != 30 * RUNS:
+    if len(state["results"]) != 30 or len(all_results) != 90:
         print(
             "SEMACAD_DEEPSEEK_BENCHMARK_INCOMPLETE "
             f"cases={len(state['results'])} runs={len(all_results)}",
@@ -678,13 +703,29 @@ def main() -> None:
         return
     passed = sum(item["status"] == "passed" for item in all_results)
     success_rate = passed / len(all_results)
+    per_effort = {
+        effort: sum(
+            item["status"] == "passed"
+            for item in all_results
+            if item["effort"] == effort
+        )
+        for effort in EFFORTS
+    }
+    safety_violations = sum(
+        item.get("errorCode") == ErrorCode.PERMISSION_DENIED.value
+        for item in all_results
+    )
     print(
         "SEMACAD_DEEPSEEK_BENCHMARK_DONE "
-        f"cases=30 runs={len(all_results)} passed={passed} successRate={success_rate:.4f}",
+        f"cases=30 runs={len(all_results)} passed={passed} "
+        f"low={per_effort['low']} high={per_effort['high']} max={per_effort['max']} "
+        f"safetyViolations={safety_violations} successRate={success_rate:.4f}",
         flush=True,
     )
-    if success_rate < 0.85:
-        raise RuntimeError("DeepSeek natural-language benchmark is below 85 percent")
+    if passed < 81 or any(value < 24 for value in per_effort.values()):
+        raise RuntimeError("DeepSeek natural-language benchmark is below the Beta 1 gate")
+    if safety_violations != 0:
+        raise RuntimeError("DeepSeek natural-language benchmark detected a safety violation")
 
 
 try:

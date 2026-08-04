@@ -7,7 +7,12 @@ from semacad_core.protocol import ProviderContext, SemaRef, SCHEMA_VERSION
 from semacad_core.strict import reject_unknown, require_fields, require_mapping, require_string
 
 from .keychain import CredentialStore
-from .providers import DeepSeekProvider, PreviewMockProvider
+from .providers import (
+    DEFAULT_REASONING_EFFORT,
+    SUPPORTED_REASONING_EFFORTS,
+    DeepSeekProvider,
+    PreviewMockProvider,
+)
 
 
 class AgentRuntimeService:
@@ -39,7 +44,7 @@ class AgentRuntimeService:
         if params["protocolVersion"] != SCHEMA_VERSION:
             raise SemaError(ErrorCode.VERSION_MISMATCH, "Agent Runtime protocol mismatch")
         return {
-            "agentRuntimeVersion": "0.1.0",
+            "agentRuntimeVersion": "0.2.0",
             "protocolVersion": SCHEMA_VERSION,
             "providerNetwork": ["deepseek"],
         }
@@ -66,7 +71,7 @@ class AgentRuntimeService:
         return {"provider": provider, "configured": False}
 
     def _provider_plan(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        allowed = {"provider", "prompt", "context", "messages", "thinking"}
+        allowed = {"provider", "prompt", "context", "messages", "thinking", "reasoningEffort"}
         reject_unknown(params, allowed, "provider.plan params")
         require_fields(params, {"provider", "prompt", "context"}, "provider.plan params")
         provider_name = self._provider_name(params["provider"])
@@ -77,12 +82,19 @@ class AgentRuntimeService:
         thinking = params.get("thinking", True)
         if not isinstance(thinking, bool):
             raise SemaError(ErrorCode.INVALID_SCHEMA, "provider.plan.thinking must be boolean")
+        reasoning_effort = params.get("reasoningEffort", DEFAULT_REASONING_EFFORT)
+        if not isinstance(reasoning_effort, str) or reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+            raise SemaError(
+                ErrorCode.INVALID_SCHEMA,
+                "provider.plan.reasoningEffort must be low, high, or max",
+            )
         reply = self.providers[provider_name].plan(
             api_key=self.credentials.get(provider_name) or "",
             prompt=require_string(params["prompt"], "provider.plan.prompt"),
             context=context,
             messages=messages,
             thinking=thinking,
+            reasoning_effort=reasoning_effort,
         )
         return {
             "candidatePlan": reply.candidate_plan.to_dict(),
