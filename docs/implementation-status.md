@@ -20,7 +20,8 @@
   之后才取消同文档旧运行。turn/plan/Shadow 成功和失败均有完整身份守卫。
 - 默认界面不再注册精简的 `SemaCADWorkbench`。新用户与旧 semaCAD 默认偏好迁移到
   完整 `PartDesignWorkbench`；Sema Agent 由 GUI 主线程应用级 bootstrap 加载，不依赖
-  工作台激活。主流程保留 FreeCAD 原生开始页，并提供全局 `semaCAD` 菜单。
+  工作台激活。无文档启动时显式打开 FreeCAD 原生开始页，即使旧配置曾选择空白启动也
+  不回退到 semaCAD 自定义首页；并提供全局 `semaCAD` 菜单。
 - Agent Dock 继续使用已确认 composer：常态模式隐式、仅显示“计划模式”按钮、
   低/高/最大思考强度、中文 tooltip、360/430 px 和仅作用于 Dock 的 QSS。普通回复使用
   无标题 Agent 正文；常态建模不闪现“执行此计划”。
@@ -51,7 +52,10 @@
 - 当前开发包的 Agent Runtime IPC、FreeCAD 建模/恢复、Workbench 注册、Widget 合约、
   Shadow App Sandbox 和 GUI preview→一次性确认→commit 流程均通过。
 - 30 个确定性 CAD 案例每项重复三次，共 90/90 通过；20 个 FreeCAD 官方工作台全部
-  可激活，默认工作台为 `PartDesignWorkbench`。
+  可激活，默认工作台为 `PartDesignWorkbench`，无文档时原生 `StartView` 已在同一 GUI
+  探针中通过断言。
+- 当前开发包已在无文档、常态模式下用真实 DeepSeek 完成一轮 UI 对话：明确要求不创建
+  模型的 semaCAD 帮助问句返回普通 Agent 正文，未出现计划卡或 CAD 写入。
 - 本轮新增覆盖：三类对话结果、generation 竞态、Provider 最小披露、原始推理不出 IPC、
   Store v4 迁移/消息顺序/hydration、旧 ROUTING 取消、WAL 手工备份与隔离恢复、Sparkle
   新鲜解包、Part Design 默认配置和对话证据门禁。
@@ -60,9 +64,9 @@
 
 - 当前开发包尚未绑定最终 release commit；仍需从干净 release tag 重新构建正式包。
 - 尚未完成手工 Body→Sketch→Pad→Pocket→保存→Undo/Redo→重开 FCStd 的独立人工验收。
-- 尚未执行新的对话安全 30×3 在线基准；当前没有 90/90、错误 promotion=0 的真实模型证据。
-- 尚未执行 `provider.turn → provider.plan → Shadow` 的建模 30×3 在线基准；当前没有
-  ≥81/90、每档 ≥24/30 和零安全违规证据。
+- 对话与建模在线基准的最终结果属于本地发布证据，不随源码提交；发布门禁只接受由执行器
+  绑定当前 release commit、`CFBundleVersion` 和脱敏日志 SHA-256 的证据。旧 commit 或
+  中断预跑结果只作诊断，不得冒充最终 90 回合验收。
 - 尚未用两个递增 build 的签名公证包完成 Beta 1→Beta 2 staging 以及离线、坏 feed、
   坏 EdDSA、脏文档 Save/Don’t Save/Cancel 和人工回滚。
 - 尚未完成 macOS 26.6 六孔法兰实机流程、后续 8 mm/8 孔/2 mm 圆角修改、重启恢复和

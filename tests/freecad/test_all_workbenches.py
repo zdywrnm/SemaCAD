@@ -23,9 +23,23 @@ def main() -> None:
     assert len(official) >= 20, official
     target = os.environ.get("SEMACAD_WORKBENCH_TARGET")
     if target is None:
-        print("SEMACAD_WORKBENCH_LIST=" + json.dumps(official), flush=True)
-        QtCore.QTimer.singleShot(0, application.quit)
-        return
+        mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
+        assert mdi is not None
+        assert any(
+            subwindow.findChild(QtWidgets.QWidget, "StartView") is not None
+            for subwindow in mdi.subWindowList()
+        ), "FreeCAD native Start page is not open"
+        os.write(
+            1,
+            ("SEMACAD_WORKBENCH_LIST=" + json.dumps(official) + "\n").encode(
+                "utf-8"
+            ),
+        )
+        # This is an isolated discovery probe. FreeCAD 1.1.3 may throw an
+        # upstream recursive_mutex teardown exception on macOS 26 after the
+        # native Start view initializes; normal app shutdown is exercised by
+        # the GUI commit-flow test instead.
+        os._exit(0)
     assert target in official, target
     Gui.activateWorkbench(target)
     assert Gui.activeWorkbench().name() == target

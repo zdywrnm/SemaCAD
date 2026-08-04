@@ -37,6 +37,25 @@ def _activate() -> None:
     from .controller import controller
 
     controller.activate()
+    _ensure_native_start_page()
+
+
+def _ensure_native_start_page() -> None:
+    """Open FreeCAD's native Start page when the app starts without a document."""
+    if App.listDocuments():
+        return
+    try:
+        import FreeCADGui as Gui
+        import StartGui  # noqa: F401 - registers the native Start_Start command
+
+        mdi = Gui.getMainWindow().findChild(QtWidgets.QMdiArea)
+        if mdi is None or mdi.subWindowList():
+            return
+        Gui.runCommand("Start_Start")
+    except Exception as error:
+        App.Console.PrintWarning(
+            f"semaCAD could not open the native FreeCAD Start page: {error}\n"
+        )
 
 
 def schedule_bootstrap() -> None:

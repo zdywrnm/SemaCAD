@@ -69,6 +69,8 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('{"", "Simplified Chinese"}', bootstrap)
         self.assertIn('preferences.SetString("Language", "Chinese (Simplified)")', bootstrap)
         self.assertIn('preferences.SetString(key, "PartDesignWorkbench")', bootstrap)
+        self.assertIn('Gui.runCommand("Start_Start")', bootstrap)
+        self.assertIn("mdi.subWindowList()", bootstrap)
         branding = ET.parse(ROOT / "packaging/macos/branding.xml").getroot()
         self.assertEqual(branding.findtext("StartWorkbench"), "PartDesignWorkbench")
 
