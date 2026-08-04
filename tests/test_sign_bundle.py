@@ -28,6 +28,11 @@ class SignBundleTests(unittest.TestCase):
                 returncode=1,
                 stderr="A timestamp was expected but was not found.",
             ),
+            subprocess.CompletedProcess(
+                args=["codesign"],
+                returncode=1,
+                stderr="The timestamp service is not available.",
+            ),
             subprocess.CompletedProcess(args=["codesign"], returncode=0),
         ]
 
@@ -38,8 +43,8 @@ class SignBundleTests(unittest.TestCase):
             timestamp=True,
         )
 
-        self.assertEqual(run.call_count, 2)
-        sleep.assert_called_once_with(1)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
 
     @mock.patch("scripts.sign_macos_bundle.subprocess.run")
     def test_non_timestamp_codesign_failure_is_not_retried(self, run: mock.Mock) -> None:

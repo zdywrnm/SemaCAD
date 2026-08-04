@@ -22,7 +22,10 @@ MACHO_MAGICS = {
     b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
 }
 HELPER_RUNTIME_DIRECTORIES = ("lib", "Mod", "Ext", "share")
-TIMESTAMP_RETRY_FRAGMENT = "A timestamp was expected but was not found"
+TIMESTAMP_RETRY_FRAGMENTS = (
+    "A timestamp was expected but was not found",
+    "The timestamp service is not available",
+)
 TIMESTAMP_ATTEMPTS = 4
 
 
@@ -61,7 +64,9 @@ def run_codesign(
         if completed.returncode == 0:
             return
         detail = completed.stderr.strip() or completed.stdout.strip()
-        retryable_timestamp_failure = timestamp and TIMESTAMP_RETRY_FRAGMENT in detail
+        retryable_timestamp_failure = timestamp and any(
+            fragment in detail for fragment in TIMESTAMP_RETRY_FRAGMENTS
+        )
         if retryable_timestamp_failure and attempt + 1 < attempts:
             delay = 2**attempt
             print(
