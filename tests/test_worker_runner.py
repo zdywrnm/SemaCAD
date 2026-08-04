@@ -106,7 +106,15 @@ response = {
     "schemaVersion": "semacad.shadow.v1",
     "requestId": raw["requestId"],
     "ok": False,
-    "error": {"code": "WORKER_CRASHED", "message": "Shadow Worker failed"},
+    "error": {
+        "code": "VALIDATION_FAILED",
+        "message": "Shadow CAD evaluation rejected the manifest",
+        "details": {
+            "stage": "apply_manifest",
+            "exceptionType": "RuntimeError",
+            "localPath": "/private/tmp/must-not-cross-the-boundary",
+        },
+    },
 }
 os.write(
     int(values["--response-fd"]),
@@ -128,4 +136,8 @@ raise SystemExit(3)
             )
             with self.assertRaises(SemaError) as caught:
                 runner.simulate(base, manifest(), root / "output")
-            self.assertEqual(caught.exception.code, ErrorCode.WORKER_CRASHED)
+            self.assertEqual(caught.exception.code, ErrorCode.VALIDATION_FAILED)
+            self.assertEqual(
+                caught.exception.details,
+                {"stage": "apply_manifest", "exceptionType": "RuntimeError"},
+            )

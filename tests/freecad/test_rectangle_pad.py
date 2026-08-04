@@ -18,9 +18,12 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 from semacad_core.operations import compile_manifest
 from semacad_core.approval import ApprovalService
 from semacad_core.commit import SafeCommitCoordinator
+from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import CandidatePlan, Operation
 from semacad_core.store import CompanionStore, preflight_store
 from semacad_freecad.adapter import FreeCADDocumentAdapter
+from semacad_freecad.apply import OperationExecutor
+from semacad_freecad import shadow as shadow_module
 from semacad_freecad.snapshot import build_snapshot
 from semacad_freecad.worker_runner import ShadowWorkerRunner
 
@@ -42,6 +45,30 @@ def constraint(kind, constraint_id, references, value=None):
 
 def ref(geometry_id, position="whole"):
     return {"geometryId": geometry_id, "position": position}
+
+
+def assert_unexpected_cad_error_is_safe(base_path, manifest, output_root) -> None:
+    original = OperationExecutor.apply_manifest
+
+    def fail_with_private_detail(self, candidate):
+        raise RuntimeError("sensitive local failure at /private/tmp/semacad-secret")
+
+    OperationExecutor.apply_manifest = fail_with_private_detail
+    try:
+        try:
+            shadow_module.simulate(base_path, manifest, output_root)
+        except SemaError as error:
+            assert error.code == ErrorCode.VALIDATION_FAILED, error
+            assert error.message == "Shadow CAD evaluation rejected the manifest"
+            assert error.details == {
+                "stage": "apply_manifest",
+                "exceptionType": "RuntimeError",
+            }
+            assert "/private/" not in str(error)
+        else:
+            raise AssertionError("unexpected CAD error escaped Shadow classification")
+    finally:
+        OperationExecutor.apply_manifest = original
 
 
 def main() -> None:
@@ -135,6 +162,11 @@ def main() -> None:
     base_path = root / "base.FCStd"
     doc.saveCopy(str(base_path))
     assert base_path.is_file()
+    assert_unexpected_cad_error_is_safe(
+        base_path,
+        manifest,
+        root / "shadow-safe-error-classification",
+    )
 
     release_worker = os.environ.get("SEMACAD_SHADOW_EXECUTABLE")
     release_module_root = os.environ.get("SEMACAD_SHADOW_MODULE_ROOT")

@@ -3,12 +3,57 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import uuid
 
 from semacad_core.canonical import canonical_bytes
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import OperationManifest, PreviewBundle
+
+
+_SAFE_DIAGNOSTIC_STAGES = {
+    "open_checkpoint",
+    "adapter_init",
+    "base_fingerprint",
+    "snapshot_before",
+    "begin_transaction",
+    "apply_manifest",
+    "validate_result",
+    "commit_transaction",
+    "snapshot_after",
+    "save_preview",
+}
+_SAFE_EXCEPTION_TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}$")
+
+
+def _safe_worker_message(raw: object) -> str:
+    if not isinstance(raw, str):
+        return "Shadow Worker rejected the manifest"
+    message = raw.strip()
+    if (
+        not message
+        or len(message) > 512
+        or "\n" in message
+        or "\r" in message
+        or "/" in message
+        or "\\" in message
+    ):
+        return "Shadow Worker rejected the manifest"
+    return message
+
+
+def _safe_worker_details(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    result: dict[str, str] = {}
+    stage = raw.get("stage")
+    if isinstance(stage, str) and stage in _SAFE_DIAGNOSTIC_STAGES:
+        result["stage"] = stage
+    exception_type = raw.get("exceptionType")
+    if isinstance(exception_type, str) and _SAFE_EXCEPTION_TYPE.fullmatch(exception_type):
+        result["exceptionType"] = exception_type
+    return result or None
 
 
 class ShadowWorkerRunner:
@@ -171,7 +216,8 @@ class ShadowWorkerRunner:
                 ) from parse_error
             raise SemaError(
                 worker_code,
-                str(error.get("message", "Shadow Worker rejected the manifest")),
+                _safe_worker_message(error.get("message")),
+                _safe_worker_details(error.get("details")),
             )
         if return_code != 0 or set(response) != {"schemaVersion", "requestId", "ok", "preview"}:
             raise SemaError(ErrorCode.INVALID_SCHEMA, "Shadow Worker success envelope is invalid")

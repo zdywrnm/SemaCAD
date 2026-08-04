@@ -38,6 +38,9 @@
   DMG 哈希/大小、Team ID、notary ID、staple 与 Gatekeeper 结果。
 - 建模在线基准覆盖完整 `provider.turn → provider.plan → Shadow`，两套在线执行器支持按
   commit/build 断点续跑，并在完成后自动写入脱敏测试日志的 SHA-256。
+- Shadow Worker 现在把 schema 合法但被 FreeCAD/OCCT 在应用或重算阶段拒绝的异常归类
+  为可修订的 `VALIDATION_FAILED`，只跨进程传递白名单阶段和异常类型；原始异常文本、
+  路径和堆栈不会跨边界。真正无响应、信号退出和超时仍分别 fail-closed。
 - 正式发布脚本采用可恢复的两阶段门禁：首次运行只生成、签名、公证并冻结最终 DMG；
   macOS 26.6 实机证据必须与该 DMG 的字节数和 SHA-256 完全匹配，恢复运行后才允许创建
   GitHub Release 与更新 Pages appcast。

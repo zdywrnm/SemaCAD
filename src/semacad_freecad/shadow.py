@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, TypeVar
 
 import FreeCAD as App
 
@@ -13,6 +13,42 @@ from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.protocol import OperationManifest, PreviewBundle
 
 from .adapter import FreeCADDocumentAdapter
+
+
+_T = TypeVar("_T")
+
+
+def _run_shadow_stage(
+    stage: str,
+    callback: Callable[[], _T],
+    *,
+    error_code: ErrorCode,
+    message: str,
+) -> _T:
+    try:
+        return callback()
+    except SemaError:
+        raise
+    except Exception as error:
+        # The model may produce a schema-valid operation sequence that FreeCAD
+        # or OCCT rejects only while applying or recomputing it. That is a
+        # candidate validation failure, not evidence that the isolated process
+        # crashed. Preserve only a stable stage and exception class: raw
+        # messages, paths and tracebacks must not cross the Worker boundary.
+        raise SemaError(
+            error_code,
+            message,
+            {"stage": stage, "exceptionType": type(error).__name__},
+        ) from None
+
+
+def _abort_safely(adapter: FreeCADDocumentAdapter) -> None:
+    try:
+        adapter.abort_transaction()
+    except Exception:
+        # The Worker is short lived and the Document is closed below. Cleanup
+        # must not replace the original safe diagnostic with WORKER_CRASHED.
+        pass
 
 
 def _diff_objects(
@@ -51,32 +87,89 @@ def simulate(
     if not base_checkpoint.is_file():
         raise SemaError(ErrorCode.REF_NOT_FOUND, "shadow base checkpoint is missing")
     output_directory.mkdir(parents=True, exist_ok=True)
-    doc = App.openDocument(str(base_checkpoint))
+    doc = _run_shadow_stage(
+        "open_checkpoint",
+        lambda: App.openDocument(str(base_checkpoint)),
+        error_code=ErrorCode.TRANSACTION_FAILED,
+        message="Shadow transaction failed",
+    )
     try:
-        adapter = FreeCADDocumentAdapter(
-            doc,
-            document_instance_id=manifest.document_instance_id,
-            base_revision=manifest.base_revision,
-            checkpoint_root=output_directory / "worker-checkpoints",
+        adapter = _run_shadow_stage(
+            "adapter_init",
+            lambda: FreeCADDocumentAdapter(
+                doc,
+                document_instance_id=manifest.document_instance_id,
+                base_revision=manifest.base_revision,
+                checkpoint_root=output_directory / "worker-checkpoints",
+            ),
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
         )
-        if adapter.base_fingerprint(manifest) != manifest.base_fingerprint:
+        base_fingerprint = _run_shadow_stage(
+            "base_fingerprint",
+            lambda: adapter.base_fingerprint(manifest),
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
+        if base_fingerprint != manifest.base_fingerprint:
             raise SemaError(ErrorCode.STALE_BASE, "shadow checkpoint does not match manifest base")
-        before = {item.name: item.to_dict() for item in adapter.snapshot().objects}
-        adapter.begin_transaction(f"semaCAD Shadow · {manifest.operation_id}")
-        adapter.apply_manifest(manifest)
-        report = adapter.validate_result(manifest)
+        before_snapshot = _run_shadow_stage(
+            "snapshot_before",
+            adapter.snapshot,
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
+        before = {item.name: item.to_dict() for item in before_snapshot.objects}
+        _run_shadow_stage(
+            "begin_transaction",
+            lambda: adapter.begin_transaction(f"semaCAD Shadow · {manifest.operation_id}"),
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
+        try:
+            _run_shadow_stage(
+                "apply_manifest",
+                lambda: adapter.apply_manifest(manifest),
+                error_code=ErrorCode.VALIDATION_FAILED,
+                message="Shadow CAD evaluation rejected the manifest",
+            )
+            report = _run_shadow_stage(
+                "validate_result",
+                lambda: adapter.validate_result(manifest),
+                error_code=ErrorCode.VALIDATION_FAILED,
+                message="Shadow CAD evaluation rejected the manifest",
+            )
+        except Exception:
+            _abort_safely(adapter)
+            raise
         if not report.valid:
-            adapter.abort_transaction()
+            _abort_safely(adapter)
             raise SemaError(
                 ErrorCode.VALIDATION_FAILED,
                 "shadow validation failed",
                 {"checks": dict(report.checks), "diagnostics": list(report.diagnostics)},
             )
-        adapter.commit_transaction()
-        after = {item.name: item.to_dict() for item in adapter.snapshot().objects}
+        _run_shadow_stage(
+            "commit_transaction",
+            adapter.commit_transaction,
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
+        after_snapshot = _run_shadow_stage(
+            "snapshot_after",
+            adapter.snapshot,
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
+        after = {item.name: item.to_dict() for item in after_snapshot.objects}
         feature_diff, parameter_diff = _diff_objects(before, after)
         preview_path = output_directory / f"{manifest.operation_id}-preview.FCStd"
-        doc.saveCopy(str(preview_path))
+        _run_shadow_stage(
+            "save_preview",
+            lambda: doc.saveCopy(str(preview_path)),
+            error_code=ErrorCode.TRANSACTION_FAILED,
+            message="Shadow transaction failed",
+        )
         if not preview_path.is_file():
             raise SemaError(ErrorCode.TRANSACTION_FAILED, "failed to save shadow preview")
         return PreviewBundle(
@@ -93,7 +186,13 @@ def simulate(
             preview_artifact=str(preview_path),
         )
     finally:
-        App.closeDocument(doc.Name)
+        try:
+            App.closeDocument(doc.Name)
+        except Exception:
+            # The release Worker exits immediately after one request. A close
+            # failure must not mask the actual validation result or disclose a
+            # raw FreeCAD exception.
+            pass
 
 
 def run_request(request_path: Path, response_path: Path) -> int:
