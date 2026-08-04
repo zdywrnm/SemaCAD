@@ -9,6 +9,7 @@ from unittest import mock
 from scripts.sign_macos_bundle import (
     MACHO_MAGICS,
     is_macho,
+    macho_signature_is_reusable,
     nested_bundles,
     rebuild_helper_runtime_view,
     run_codesign,
@@ -17,6 +18,56 @@ from scripts.sign_macos_bundle import (
 
 
 class SignBundleTests(unittest.TestCase):
+    @mock.patch("scripts.sign_macos_bundle.subprocess.run")
+    def test_only_matching_runtime_timestamp_signature_is_reused(
+        self, run: mock.Mock
+    ) -> None:
+        run.side_effect = [
+            subprocess.CompletedProcess(args=["codesign"], returncode=0),
+            subprocess.CompletedProcess(
+                args=["codesign"],
+                returncode=0,
+                stderr=(
+                    "Authority=Developer ID Application: Example\n"
+                    "Timestamp=Aug 4, 2026\n"
+                    "Runtime Version=26.0.0\n"
+                ),
+            ),
+        ]
+
+        self.assertTrue(
+            macho_signature_is_reusable(
+                Path("runtime.dylib"),
+                "Developer ID Application: Example",
+                hardened_runtime=True,
+                timestamp=True,
+            )
+        )
+
+    @mock.patch("scripts.sign_macos_bundle.subprocess.run")
+    def test_missing_timestamp_signature_is_not_reused(self, run: mock.Mock) -> None:
+        run.side_effect = [
+            subprocess.CompletedProcess(args=["codesign"], returncode=0),
+            subprocess.CompletedProcess(
+                args=["codesign"],
+                returncode=0,
+                stderr=(
+                    "Authority=Developer ID Application: Example\n"
+                    "Signed Time=Aug 4, 2026\n"
+                    "Runtime Version=26.0.0\n"
+                ),
+            ),
+        ]
+
+        self.assertFalse(
+            macho_signature_is_reusable(
+                Path("runtime.dylib"),
+                "Developer ID Application: Example",
+                hardened_runtime=True,
+                timestamp=True,
+            )
+        )
+
     @mock.patch("scripts.sign_macos_bundle.time.sleep")
     @mock.patch("scripts.sign_macos_bundle.subprocess.run")
     def test_timestamp_failure_is_retried_but_remains_bounded(

@@ -78,6 +78,45 @@ def run_codesign(
         raise RuntimeError(f"codesign failed for {target}: {detail}")
 
 
+def macho_signature_is_reusable(
+    target: Path,
+    identity: str,
+    *,
+    hardened_runtime: bool,
+    timestamp: bool,
+) -> bool:
+    """Return true only for a fully verified signature matching this pass.
+
+    This lets a long Developer ID pass resume after a transient timestamp
+    outage. Bundle resource seals and entitlement-bearing executables are
+    deliberately handled separately and are never skipped by this helper.
+    """
+    verified = subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--strict", str(target)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if verified.returncode != 0:
+        return False
+    details = subprocess.run(
+        ["/usr/bin/codesign", "-dv", "--verbose=4", str(target)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if details.returncode != 0:
+        return False
+    rendered = f"{details.stdout}\n{details.stderr}"
+    if identity != "-" and f"Authority={identity}" not in rendered:
+        return False
+    if hardened_runtime and "Runtime Version=" not in rendered:
+        return False
+    if timestamp and ("Timestamp=" not in rendered or "Timestamp=none" in rendered):
+        return False
+    return True
+
+
 def nested_bundles(app: Path) -> list[Path]:
     suffixes = {".app", ".appex", ".framework", ".plugin", ".xpc"}
     bundles = [
@@ -192,6 +231,13 @@ def main() -> int:
             and path.name == arguments.helper_name
         ):
             entitlements = arguments.helper_entitlements
+        if entitlements is None and macho_signature_is_reusable(
+            path,
+            arguments.identity,
+            hardened_runtime=hardened_runtime,
+            timestamp=timestamp,
+        ):
+            continue
         run_codesign(
             path,
             arguments.identity,
