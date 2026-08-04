@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 APP=${1:?signed semaCAD.app is required}
+APP=${APP:A}
 FREECAD_CMD="${APP}/Contents/Resources/bin/freecadcmd"
 STATE=${SEMACAD_CONVERSATION_BENCHMARK_STATE:-${REPO_DIR}/artifacts/conversation-routing-30x3.json}
 LOG=${SEMACAD_CONVERSATION_BENCHMARK_LOG:-${REPO_DIR}/artifacts/deepseek-conversation-routing.log}

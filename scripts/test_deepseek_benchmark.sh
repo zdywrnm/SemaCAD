@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=${0:A:h}
 REPO_DIR=${SCRIPT_DIR:h}
 APP=${1:-${REPO_DIR}/dist/semaCAD.app}
+APP=${APP:A}
 FREECAD_CMD="${APP}/Contents/Resources/bin/freecadcmd"
 STATE=${SEMACAD_DEEPSEEK_BENCHMARK_STATE:-${REPO_DIR}/artifacts/deepseek-30x3.json}
 LOG=${SEMACAD_DEEPSEEK_BENCHMARK_LOG:-${REPO_DIR}/artifacts/deepseek-natural-language.log}
