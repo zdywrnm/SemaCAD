@@ -7,6 +7,8 @@ import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import time
 
 
 MACHO_MAGICS = {
@@ -20,6 +22,8 @@ MACHO_MAGICS = {
     b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
 }
 HELPER_RUNTIME_DIRECTORIES = ("lib", "Mod", "Ext", "share")
+TIMESTAMP_RETRY_FRAGMENT = "A timestamp was expected but was not found"
+TIMESTAMP_ATTEMPTS = 4
 
 
 def is_macho(path: Path) -> bool:
@@ -51,11 +55,22 @@ def run_codesign(
     if identifier is not None:
         command.extend(["--identifier", identifier])
     command.append(str(target))
-    completed = subprocess.run(command, text=True, capture_output=True, check=False)
-    if completed.returncode != 0:
-        raise RuntimeError(
-            f"codesign failed for {target}: {completed.stderr.strip() or completed.stdout.strip()}"
-        )
+    attempts = TIMESTAMP_ATTEMPTS if timestamp else 1
+    for attempt in range(attempts):
+        completed = subprocess.run(command, text=True, capture_output=True, check=False)
+        if completed.returncode == 0:
+            return
+        detail = completed.stderr.strip() or completed.stdout.strip()
+        retryable_timestamp_failure = timestamp and TIMESTAMP_RETRY_FRAGMENT in detail
+        if retryable_timestamp_failure and attempt + 1 < attempts:
+            delay = 2**attempt
+            print(
+                f"codesign timestamp retry {attempt + 2}/{attempts} for {target}",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
+            continue
+        raise RuntimeError(f"codesign failed for {target}: {detail}")
 
 
 def nested_bundles(app: Path) -> list[Path]:

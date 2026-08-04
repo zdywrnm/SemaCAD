@@ -1,19 +1,62 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from scripts.sign_macos_bundle import (
     MACHO_MAGICS,
     is_macho,
     nested_bundles,
     rebuild_helper_runtime_view,
+    run_codesign,
     unique_machos,
 )
 
 
 class SignBundleTests(unittest.TestCase):
+    @mock.patch("scripts.sign_macos_bundle.time.sleep")
+    @mock.patch("scripts.sign_macos_bundle.subprocess.run")
+    def test_timestamp_failure_is_retried_but_remains_bounded(
+        self, run: mock.Mock, sleep: mock.Mock
+    ) -> None:
+        run.side_effect = [
+            subprocess.CompletedProcess(
+                args=["codesign"],
+                returncode=1,
+                stderr="A timestamp was expected but was not found.",
+            ),
+            subprocess.CompletedProcess(args=["codesign"], returncode=0),
+        ]
+
+        run_codesign(
+            Path("runtime.dylib"),
+            "Developer ID Application: Example",
+            hardened_runtime=True,
+            timestamp=True,
+        )
+
+        self.assertEqual(run.call_count, 2)
+        sleep.assert_called_once_with(1)
+
+    @mock.patch("scripts.sign_macos_bundle.subprocess.run")
+    def test_non_timestamp_codesign_failure_is_not_retried(self, run: mock.Mock) -> None:
+        run.return_value = subprocess.CompletedProcess(
+            args=["codesign"], returncode=1, stderr="errSecInternalComponent"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "errSecInternalComponent"):
+            run_codesign(
+                Path("runtime.dylib"),
+                "Developer ID Application: Example",
+                hardened_runtime=True,
+                timestamp=True,
+            )
+
+        self.assertEqual(run.call_count, 1)
+
     def test_macho_magic_detection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "helper"
