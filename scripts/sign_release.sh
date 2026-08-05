@@ -32,6 +32,17 @@ if [[ ! -f "${PLIST}" || ! -f "${PROCESS_PLIST}" || \
   exit 4
 fi
 
+# Development signing leaves all embedded runtime trees immutable. Restore
+# owner write permission only for this controlled promotion pass; the signer
+# removes it again before applying the final helper and outer resource seals.
+chmod -R u+w "${APP}/Contents/Resources"
+for RUNTIME_DIRECTORY in lib Mod Ext share; do
+  HELPER_RUNTIME="${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/${RUNTIME_DIRECTORY}"
+  if [[ -d "${HELPER_RUNTIME}" ]]; then
+    chmod -R u+w "${HELPER_RUNTIME}"
+  fi
+done
+
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${PLIST}"

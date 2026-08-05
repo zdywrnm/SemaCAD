@@ -10,6 +10,7 @@ from scripts.sign_macos_bundle import (
     MACHO_MAGICS,
     is_macho,
     macho_signature_is_reusable,
+    make_runtime_resources_read_only,
     nested_bundles,
     rebuild_helper_runtime_view,
     run_codesign,
@@ -18,6 +19,28 @@ from scripts.sign_macos_bundle import (
 
 
 class SignBundleTests(unittest.TestCase):
+    def test_runtime_resources_are_read_only_before_outer_seal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "semaCAD.app"
+            helper = app / "Contents/Helpers/SemaCADShadowWorker.app"
+            roots = [app / "Contents/Resources"]
+            roots.extend(
+                helper / "Contents" / name for name in ("lib", "Mod", "Ext", "share")
+            )
+            for root in roots:
+                root.mkdir(parents=True)
+                executable = root / "runtime"
+                executable.write_bytes(b"runtime")
+                executable.chmod(0o755)
+
+            make_runtime_resources_read_only(app, helper)
+
+            for root in roots:
+                self.assertEqual(root.stat().st_mode & 0o222, 0)
+                executable = root / "runtime"
+                self.assertEqual(executable.stat().st_mode & 0o222, 0)
+                self.assertNotEqual(executable.stat().st_mode & 0o111, 0)
+
     @mock.patch("scripts.sign_macos_bundle.subprocess.run")
     def test_only_matching_runtime_timestamp_signature_is_reused(
         self, run: mock.Mock

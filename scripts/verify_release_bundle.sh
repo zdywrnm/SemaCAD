@@ -63,6 +63,18 @@ for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
     exit 39
   fi
 done
+for RUNTIME_ROOT in \
+  "${APP}/Contents/Resources" \
+  "${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/lib" \
+  "${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Mod" \
+  "${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/Ext" \
+  "${APP}/Contents/Helpers/SemaCADShadowWorker.app/Contents/share"; do
+  if [[ ! -d "${RUNTIME_ROOT}" ]] || \
+     find "${RUNTIME_ROOT}" \( -type f -o -type d \) -perm -u+w -print -quit | grep -q .; then
+    print -u2 "Release gate failed: semaCAD signed runtime resources are writable"
+    exit 40
+  fi
+done
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then
   print -u2 "Release gate failed: get-task-allow is present"

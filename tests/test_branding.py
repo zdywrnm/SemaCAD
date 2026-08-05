@@ -59,6 +59,7 @@ class BrandingTests(unittest.TestCase):
         )
         for source in (builder, signer, verifier):
             self.assertIn("LSEnvironment:PYTHONDONTWRITEBYTECODE", source)
+        self.assertIn("signed runtime resources are writable", verifier)
 
     def test_freecad_upstream_simplified_chinese_is_the_default(self) -> None:
         template = ET.parse(ROOT / "packaging/macos/semacad-user.cfg")

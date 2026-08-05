@@ -188,6 +188,28 @@ def rebuild_helper_runtime_view(app: Path, helper_bundle: Path) -> None:
             )
 
 
+def make_runtime_resources_read_only(app: Path, helper_bundle: Path) -> None:
+    """Remove write bits from embedded Python/runtime trees before sealing.
+
+    The embedded interpreter ignores environment flags during its earliest
+    imports. A signed distribution must therefore enforce immutability at the
+    filesystem boundary instead of relying only on PYTHONDONTWRITEBYTECODE.
+    """
+    roots = [app / "Contents" / "Resources"]
+    helper_contents = helper_bundle / "Contents"
+    roots.extend(helper_contents / name for name in HELPER_RUNTIME_DIRECTORIES)
+    for root in roots:
+        if not root.is_dir():
+            raise ValueError(f"runtime resource directory is missing: {root}")
+        paths = sorted(
+            (path for path in root.rglob("*") if not path.is_symlink()),
+            key=lambda path: len(path.parts),
+            reverse=True,
+        )
+        for path in [*paths, root]:
+            path.chmod(path.stat().st_mode & ~0o222)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("app", type=Path)
@@ -258,6 +280,7 @@ def main() -> int:
         )
 
     rebuild_helper_runtime_view(app, helper_bundle)
+    make_runtime_resources_read_only(app, helper_bundle)
     run_codesign(
         helper_bundle,
         arguments.identity,
