@@ -14,11 +14,39 @@ from scripts.sign_macos_bundle import (
     nested_bundles,
     rebuild_helper_runtime_view,
     run_codesign,
+    runtime_process_bundle,
     unique_machos,
 )
 
 
 class SignBundleTests(unittest.TestCase):
+    def test_runtime_process_bundle_requires_metadata_and_macho(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "semaCAD.app"
+            bundle = app / "Contents/Resources/bin"
+            bundle.mkdir(parents=True)
+            (bundle / "Info.plist").write_text("plist", encoding="utf-8")
+            executable = bundle / "freecad"
+            executable.write_bytes(next(iter(MACHO_MAGICS)) + b"payload")
+
+            self.assertEqual(runtime_process_bundle(app), bundle)
+            executable.write_bytes(b"not-macho")
+            with self.assertRaisesRegex(ValueError, "runtime process executable"):
+                runtime_process_bundle(app)
+
+    def test_runtime_process_bundle_is_resealed_after_inner_code(self) -> None:
+        source = (
+            Path(__file__).resolve().parents[1] / "scripts/sign_macos_bundle.py"
+        ).read_text(encoding="utf-8")
+        runtime_seal = source.index("run_codesign(\n        runtime_bundle,")
+        self.assertLess(source.index("for path in machos:"), runtime_seal)
+        self.assertLess(source.index("for bundle in nested_bundles(app):"), runtime_seal)
+        self.assertLess(
+            runtime_seal,
+            source.index("rebuild_helper_runtime_view(app", runtime_seal),
+        )
+        self.assertIn('str(runtime_bundle),', source[runtime_seal:])
+
     def test_runtime_resources_are_read_only_before_outer_seal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "semaCAD.app"

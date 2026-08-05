@@ -22,6 +22,7 @@ MACHO_MAGICS = {
     b"\xbf\xba\xfe\xca",  # FAT_CIGAM_64
 }
 HELPER_RUNTIME_DIRECTORIES = ("lib", "Mod", "Ext", "share")
+RUNTIME_PROCESS_BUNDLE = Path("Contents/Resources/bin")
 TIMESTAMP_RETRY_FRAGMENTS = (
     "A timestamp was expected but was not found",
     "The timestamp service is not available",
@@ -125,6 +126,24 @@ def nested_bundles(app: Path) -> list[Path]:
         if path.is_dir() and path != app and path.suffix.lower() in suffixes
     ]
     return sorted(bundles, key=lambda path: len(path.parts), reverse=True)
+
+
+def runtime_process_bundle(app: Path) -> Path:
+    """Return the validated pseudo-bundle used by the exec'd CAD process.
+
+    The upstream launcher execs ``Resources/bin/freecad``. Its adjacent
+    ``Info.plist`` gives that process a stable semaCAD identity for Sparkle,
+    which also makes codesign treat the entire ``bin`` directory as a bundle.
+    It must therefore be sealed only after every Mach-O inside it is final.
+    """
+    bundle = app / RUNTIME_PROCESS_BUNDLE
+    info_plist = bundle / "Info.plist"
+    executable = bundle / "freecad"
+    if not bundle.is_dir() or not info_plist.is_file():
+        raise ValueError(f"runtime process bundle metadata is missing: {bundle}")
+    if not is_macho(executable):
+        raise ValueError(f"runtime process executable is missing: {executable}")
+    return bundle
 
 
 def unique_machos(app: Path) -> list[Path]:
@@ -232,6 +251,7 @@ def main() -> int:
     helper_bundle = app / "Contents" / "Helpers" / arguments.helper_bundle_name
     if not helper_bundle.is_dir():
         parser.error(f"helper bundle is missing: {helper_bundle}")
+    runtime_bundle = runtime_process_bundle(app)
 
     # Remove a view left by a previous signing pass. All source Mach-O and
     # nested bundles must be signed before the cloned view is recreated.
@@ -279,6 +299,17 @@ def main() -> int:
             timestamp=timestamp,
         )
 
+    # Signing Resources/bin/freecad directly causes codesign to seal its
+    # adjacent pseudo-bundle. Other bin tools are signed later in the generic
+    # Mach-O pass and would invalidate that seal. Re-seal the complete runtime
+    # bundle only after all of its children and all nested bundles are final.
+    run_codesign(
+        runtime_bundle,
+        arguments.identity,
+        hardened_runtime=hardened_runtime,
+        timestamp=timestamp,
+    )
+
     rebuild_helper_runtime_view(app, helper_bundle)
     make_runtime_resources_read_only(app, helper_bundle)
     run_codesign(
@@ -296,6 +327,16 @@ def main() -> int:
         hardened_runtime=hardened_runtime,
         timestamp=timestamp,
         entitlements=arguments.main_entitlements,
+    )
+    subprocess.run(
+        [
+            "/usr/bin/codesign",
+            "--verify",
+            "--strict",
+            "--verbose=2",
+            str(runtime_bundle),
+        ],
+        check=True,
     )
     subprocess.run(
         [

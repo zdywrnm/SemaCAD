@@ -23,6 +23,8 @@ if [[ "${SIGN_DETAILS}" != *"Timestamp="* || "${SIGN_DETAILS}" == *"Timestamp=no
   exit 20
 fi
 PLIST="${APP}/Contents/Info.plist"
+RUNTIME_BUNDLE="${APP}/Contents/Resources/bin"
+RUNTIME_EXECUTABLE="${RUNTIME_BUNDLE}/freecad"
 PROCESS_PLIST="${APP}/Contents/Resources/bin/Info.plist"
 BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${PLIST}")
 BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${PLIST}")
@@ -54,6 +56,20 @@ if [[ ! -f "${PROCESS_PLIST}" ]] || \
       rg -qx "${BUILD_ID}"; then
   print -u2 "Release gate failed: semaCAD runtime bundle metadata is invalid"
   exit 38
+fi
+if ! codesign --verify --strict --verbose=2 "${RUNTIME_BUNDLE}" || \
+   ! codesign --verify --strict --verbose=2 "${RUNTIME_EXECUTABLE}"; then
+  print -u2 "Release gate failed: semaCAD runtime process bundle seal is invalid"
+  exit 41
+fi
+RUNTIME_SIGN_DETAILS=$(codesign -dv --verbose=4 "${RUNTIME_EXECUTABLE}" 2>&1)
+if [[ "${RUNTIME_SIGN_DETAILS}" != *"Identifier=com.semacad.desktop.runtime"* || \
+      "${RUNTIME_SIGN_DETAILS}" != *"Authority=Developer ID Application:"* || \
+      "${RUNTIME_SIGN_DETAILS}" != *"Runtime Version="* || \
+      "${RUNTIME_SIGN_DETAILS}" != *"Timestamp="* || \
+      "${RUNTIME_SIGN_DETAILS}" == *"Timestamp=none"* ]]; then
+  print -u2 "Release gate failed: semaCAD runtime process signature is invalid"
+  exit 42
 fi
 for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
   if ! /usr/libexec/PlistBuddy \
