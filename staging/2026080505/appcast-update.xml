@@ -1,0 +1,22 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>semaCAD</title>
+        <item>
+            <title>0.2.0</title>
+            <pubDate>Wed, 05 Aug 2026 16:48:49 +0800</pubDate>
+            <link>https://github.com/zdywrnm/SemaCAD/releases/tag/v0.2.0-beta.2-staging-2026080505</link>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>2026080505</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:releaseNotesLink sparkle:edSignature="QBMhNWNbAqTa7fC5x0IVhSsB/MRBSGw/mpDBQ7l0XUpD9NUe6vqtS3s1gLHruarFrZTe6wjbVWORQI52hfbWDA==" sparkle:length="625">https://zdywrnm.github.io/SemaCAD/semaCAD-0.2.0-beta.1-macOS26-arm64.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/zdywrnm/SemaCAD/releases/download/v0.2.0-beta.2-staging-2026080505/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg" length="1741555254" type="application/octet-stream" sparkle:edSignature="sLG9Y5yAGPaaxgld7QITfBBgWJ0pMHBCT/7PUnAc/sC2/4naRcMm2amIYF/5Fl67ncAowfsTVSQoggNC/a9ABw=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: gz6HRXnUg0DSdWb2A0+tOuyA3iqEFZwhmPnPkA63eKIQmMtJTl0g3oakjmpw1T4m6e88IFa1WFh8+y9g7f/LCw==
+length: 1602
+-->
