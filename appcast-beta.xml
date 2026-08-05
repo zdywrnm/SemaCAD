@@ -1,9 +1,22 @@
-<?xml version="1.0"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
-  <channel>
-    <title>semaCAD malformed staging fixture</title>
-    <item>
-      <sparkle:version>2026080509</sparkle:version>
-      <enclosure url="https://example.invalid/semaCAD.dmg"
-  </channel>
-</rss>
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>semaCAD</title>
+        <item>
+            <title>0.2.0</title>
+            <pubDate>Wed, 05 Aug 2026 22:42:47 +0800</pubDate>
+            <link>https://github.com/zdywrnm/SemaCAD/releases/tag/v0.2.0-beta.2-staging-2026080509</link>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>2026080509</sparkle:version>
+            <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:releaseNotesLink sparkle:edSignature="ymZMmpuRlxal/y4JpGubE+SQRprAdI+toxO80XYJFi15navA1nVADArQY4zBdRmrY5arDhIaVIw/XAR6ZxknCA==" sparkle:length="416">https://zdywrnm.github.io/SemaCAD/staging/2026080509/tls-error/semaCAD-0.2.0-beta.1-macOS26-arm64.md</sparkle:releaseNotesLink>
+            <enclosure url="https://self-signed.badssl.com/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg" length="1750234296" type="application/octet-stream" sparkle:edSignature="V3gP7oYIA6Ub+iBAk4aIM3b0FxgYuKu+pEnYW6hf+w65VRpbqycrYPTL8WtT28Zv94jtkOvuZxj2v9MThFveBA=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: XZRAqZeAsnqPFiM1JwVBaprZL0Zui/+RTHJ/w/gSxG6G8XmtTE75aLW2czSJ8BK7+nZpUJYUPH7Ao7EZQ4iMCg==
+length: 1576
+-->
