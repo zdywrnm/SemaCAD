@@ -121,6 +121,11 @@ response = {
             "stage": "apply_manifest",
             "exceptionType": "RuntimeError",
             "localPath": "/private/tmp/must-not-cross-the-boundary",
+            "checks": {
+                "shape.valid": True,
+                "operations.effectful": False,
+                "untrusted.worker.detail": False,
+            },
         },
     },
 }
@@ -147,5 +152,9 @@ raise SystemExit(3)
             self.assertEqual(caught.exception.code, ErrorCode.VALIDATION_FAILED)
             self.assertEqual(
                 caught.exception.details,
-                {"stage": "apply_manifest", "exceptionType": "RuntimeError"},
+                {
+                    "stage": "apply_manifest",
+                    "exceptionType": "RuntimeError",
+                    "failedChecks": ("operations.effectful",),
+                },
             )

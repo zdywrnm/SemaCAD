@@ -39,7 +39,7 @@ from semacad_core.conversation import (
     conversation_result_from_dict,
 )
 from semacad_core.errors import ErrorCode, SemaError
-from semacad_core.operations import compile_manifest
+from semacad_core.operations import MANDATORY_INVARIANTS, compile_manifest
 from semacad_core.plan_revision import (
     build_harness_plan_revision_prompt,
     build_user_plan_revision_prompt,
@@ -92,7 +92,7 @@ class RuntimeRequest(QtCore.QThread):
 
 class BackgroundTask(QtCore.QThread):
     succeeded = QtCore.Signal(object)
-    failed = QtCore.Signal(str)
+    failed = QtCore.Signal(object)
 
     def __init__(self, callback) -> None:
         super().__init__()
@@ -102,7 +102,7 @@ class BackgroundTask(QtCore.QThread):
         try:
             self.succeeded.emit(self.callback())
         except Exception as error:
-            self.failed.emit(str(error))
+            self.failed.emit(error)
 
 
 @dataclass
@@ -591,9 +591,9 @@ class SemaCADController(QtCore.QObject):
         self._shadow_ready = True
         self._shadow_readiness_error = None
 
-    def _shadow_probe_failed(self, message: str) -> None:
+    def _shadow_probe_failed(self, message: object) -> None:
         self._shadow_ready = False
-        self._shadow_readiness_error = message
+        self._shadow_readiness_error = str(message)
 
     def _companion_store(self) -> CompanionStore:
         if self._store is None:
@@ -1123,23 +1123,33 @@ class SemaCADController(QtCore.QObject):
         )
 
     def _provider_capabilities(self) -> tuple[str, ...]:
-        path = Path(App.getResourceDir()) / "share" / "semaCAD" / "schemas" / "capabilities.v1.json"
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            visible = raw["providerVisibleLevels"]
-            levels = raw["levels"]
-            disabled = set(raw.get("disabledCapabilities", {}))
-            result = [
-                f"{level}:{name}"
-                for level in visible
-                for name in levels[level]
-                if level != "L4_LOCAL_ONLY"
-                and name not in disabled
-            ]
-            if result:
-                return tuple(result)
-        except (OSError, KeyError, TypeError, json.JSONDecodeError):
-            pass
+        resource_root = Path(App.getResourceDir())
+        # FreeCAD's macOS runtime reports Contents/Resources/share as its
+        # resource directory, while some development layouts report the
+        # parent Resources directory. Accept both exact layouts instead of
+        # silently dropping all maintained L3 recipes because of a doubled
+        # `share/share` path.
+        candidates = (
+            resource_root / "semaCAD" / "schemas" / "capabilities.v1.json",
+            resource_root / "share" / "semaCAD" / "schemas" / "capabilities.v1.json",
+        )
+        for path in candidates:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                visible = raw["providerVisibleLevels"]
+                levels = raw["levels"]
+                disabled = set(raw.get("disabledCapabilities", {}))
+                result = [
+                    f"{level}:{name}"
+                    for level in visible
+                    for name in levels[level]
+                    if level != "L4_LOCAL_ONLY"
+                    and name not in disabled
+                ]
+                if result:
+                    return tuple(result)
+            except (OSError, KeyError, TypeError, json.JSONDecodeError):
+                continue
         return tuple(f"L2:{name}" for name in sorted(SUPPORTED_OPERATION_KINDS))
 
     @staticmethod
@@ -1357,7 +1367,7 @@ class SemaCADController(QtCore.QObject):
         base_revision: int,
         document,
         plan: CandidatePlan,
-        message: str,
+        message: object,
         dock: AgentDock,
     ) -> None:
         try:
@@ -1495,6 +1505,21 @@ class SemaCADController(QtCore.QObject):
         if isinstance(error, SemaError):
             code = error.code.value
             message = error.message
+            details = error.details
+            failed_checks = details.get("failedChecks") if details is not None else None
+            if isinstance(failed_checks, (list, tuple)):
+                allowed_checks = tuple(
+                    item
+                    for item in failed_checks
+                    if isinstance(item, str) and item in MANDATORY_INVARIANTS
+                )
+                if allowed_checks:
+                    message = "Failed local checks: " + ", ".join(allowed_checks) + "."
+                    if "operations.effectful" in allowed_checks:
+                        message += (
+                            " At least one shape-producing operation had no measurable effect;"
+                            " check feature order, sketch support, and additive or subtractive direction."
+                        )
         else:
             rendered = str(error)
             prefix, separator, remainder = rendered.partition(":")

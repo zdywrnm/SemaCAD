@@ -32,6 +32,7 @@ from semacad_freecad.adapter import FreeCADDocumentAdapter
 from semacad_freecad.snapshot import build_snapshot
 from semacad_freecad.worker_runner import ShadowWorkerRunner
 from semacad_ui.controller import (
+    BackgroundTask,
     DocumentObserver,
     PlanSession,
     SemaCADController,
@@ -179,9 +180,42 @@ def main() -> None:
     assert workbench_controller._shadow_ready, workbench_controller._shadow_readiness_error
     assert workbench_controller.updates.available, workbench_controller.updates.error
     assert workbench_controller.updates.can_check_for_updates()
+    provider_capabilities = workbench_controller._provider_capabilities()
+    assert "L3:recipe_circular_flange_hole_pattern" in provider_capabilities
+    assert "L4_LOCAL_ONLY:commit_manifest" not in provider_capabilities
     assert isinstance(
         workbench_controller.updates.automatically_checks_for_updates(), bool
     )
+
+    # Background Shadow failures must retain their structured, already-safe
+    # SemaError across the queued Qt signal. Converting to text here would
+    # discard failedChecks before the automatic revision prompt is built.
+    background_errors = []
+    error_loop = QtCore.QEventLoop()
+
+    def record_background_error(error):
+        background_errors.append(error)
+        error_loop.quit()
+
+    def raise_background_error():
+        raise SemaError(
+            ErrorCode.VALIDATION_FAILED,
+            "shadow validation failed",
+            {"failedChecks": ("operations.effectful",)},
+        )
+
+    background_worker = BackgroundTask(raise_background_error)
+    background_worker.failed.connect(record_background_error)
+    background_worker.start()
+    QtCore.QTimer.singleShot(5_000, error_loop.quit)
+    error_loop.exec()
+    assert background_worker.wait(5_000)
+    assert len(background_errors) == 1
+    assert isinstance(background_errors[0], SemaError)
+    assert background_errors[0].details == {
+        "failedChecks": ("operations.effectful",),
+    }
+    background_worker.deleteLater()
     gui_document = Gui.getDocument(document.Name)
     assert gui_document is not None
     Gui.getMainWindow().hide()
@@ -328,6 +362,26 @@ def main() -> None:
     serialized_revision = str(revision_requests[0][1])
     assert "/Users/private" not in serialized_revision
     assert "VALIDATION_FAILED" in serialized_revision
+    controller._request_plan_revision(
+        revision_task,
+        revision_plan,
+        "shadow",
+        SemaError(
+            ErrorCode.VALIDATION_FAILED,
+            "shadow validation failed",
+            {
+                "failedChecks": ("operations.effectful",),
+                "localPath": "/Users/private/must-not-cross",
+            },
+        ),
+        dock,
+    )
+    assert len(revision_requests) == 2
+    effectful_payload = json.loads(revision_requests[1][1]["prompt"])
+    effectful_message = effectful_payload["revision"]["message"]
+    assert "operations.effectful" in effectful_message
+    assert "feature order" in effectful_message
+    assert "/Users/private" not in str(revision_requests[1][1])
     controller._plan_sources[revision_task].revision_count = 3
     controller._request_plan_revision(
         revision_task,
@@ -336,7 +390,7 @@ def main() -> None:
         SemaError(ErrorCode.VALIDATION_FAILED, "sketch is under-constrained"),
         dock,
     )
-    assert len(revision_requests) == 1
+    assert len(revision_requests) == 2
     assert controller.agent.state(revision_task).phase.value == "BLOCKED"
 
     user_revision_task = "gui-user-revision-test"

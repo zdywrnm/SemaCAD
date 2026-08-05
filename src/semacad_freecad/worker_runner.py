@@ -9,6 +9,7 @@ import uuid
 
 from semacad_core.canonical import canonical_bytes
 from semacad_core.errors import ErrorCode, SemaError
+from semacad_core.operations import MANDATORY_INVARIANTS
 from semacad_core.protocol import OperationManifest, PreviewBundle
 
 
@@ -49,16 +50,25 @@ def _safe_worker_message(raw: object) -> str:
     return message
 
 
-def _safe_worker_details(raw: object) -> dict[str, str] | None:
+def _safe_worker_details(raw: object) -> dict[str, object] | None:
     if not isinstance(raw, dict):
         return None
-    result: dict[str, str] = {}
+    result: dict[str, object] = {}
     stage = raw.get("stage")
     if isinstance(stage, str) and stage in _SAFE_DIAGNOSTIC_STAGES:
         result["stage"] = stage
     exception_type = raw.get("exceptionType")
     if isinstance(exception_type, str) and _SAFE_EXCEPTION_TYPE.fullmatch(exception_type):
         result["exceptionType"] = exception_type
+    checks = raw.get("checks")
+    if isinstance(checks, dict):
+        failed_checks = tuple(
+            name
+            for name in MANDATORY_INVARIANTS
+            if type(checks.get(name)) is bool and checks[name] is False
+        )
+        if failed_checks:
+            result["failedChecks"] = failed_checks
     return result or None
 
 
