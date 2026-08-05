@@ -1,6 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
+SCRIPT_DIR=${0:A:h}
 APP=${1:?usage: create_dmg.sh /path/to/semaCAD.app /path/to/semaCAD.dmg 'Developer ID Application: ...'}
 DMG=${2:?output DMG path is required}
 IDENTITY=${3:?Developer ID Application identity is required}
@@ -28,9 +29,13 @@ if [[ "${DMG:t}" != "${EXPECTED_NAME}" || "${MINIMUM_SYSTEM}" != "26.0" ]]; then
   exit 4
 fi
 
+# Never package an App whose signed resource seal has already been mutated.
+"${SCRIPT_DIR}/verify_release_bundle.sh" "${APP}" --pre-notarization
+
 STAGING=$(mktemp -d -t semacad-dmg.XXXXXX)
 trap 'rm -rf "${STAGING}"' EXIT
 ditto "${APP}" "${STAGING}/semaCAD.app"
+codesign --verify --deep --strict --verbose=4 "${STAGING}/semaCAD.app"
 ln -s /Applications "${STAGING}/Applications"
 hdiutil create \
   -volname "semaCAD ${VERSION} Beta 1" \

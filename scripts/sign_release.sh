@@ -48,6 +48,12 @@ fi
 /usr/libexec/PlistBuddy -c "Set :SemaCADChannel ${CHANNEL}" "${PROCESS_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PROCESS_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey ${SPARKLE_PUBLIC_ED_KEY}" "${PROCESS_PLIST}"
+for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
+  /usr/libexec/PlistBuddy -c "Delete :LSEnvironment" "${TARGET_PLIST}" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "${TARGET_PLIST}"
+  /usr/libexec/PlistBuddy \
+    -c "Add :LSEnvironment:PYTHONDONTWRITEBYTECODE string 1" "${TARGET_PLIST}"
+done
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.semacad.desktop.shadow-worker" "${HELPER_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "${HELPER_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD}" "${HELPER_PLIST}"

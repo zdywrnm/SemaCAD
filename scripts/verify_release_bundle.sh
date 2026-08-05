@@ -55,6 +55,14 @@ if [[ ! -f "${PROCESS_PLIST}" ]] || \
   print -u2 "Release gate failed: semaCAD runtime bundle metadata is invalid"
   exit 38
 fi
+for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
+  if ! /usr/libexec/PlistBuddy \
+      -c "Print :LSEnvironment:PYTHONDONTWRITEBYTECODE" "${TARGET_PLIST}" | \
+      rg -qx '1'; then
+    print -u2 "Release gate failed: semaCAD launch may modify signed bytecode resources"
+    exit 39
+  fi
+done
 ENTITLEMENTS=$(codesign -d --entitlements :- "${APP}" 2>/dev/null)
 if [[ "${ENTITLEMENTS}" == *"com.apple.security.get-task-allow"* ]]; then
   print -u2 "Release gate failed: get-task-allow is present"

@@ -107,6 +107,13 @@ for ENTRY in \
     /usr/libexec/PlistBuddy -c "Set :${KEY} ${VALUE}" "${PLIST}"
 done
 
+# Disable bytecode before the embedded Python interpreter starts. Setting
+# sys.dont_write_bytecode in the workbench is too late for stdlib imports that
+# occur during process bootstrap and would invalidate the signed resource seal.
+/usr/libexec/PlistBuddy -c "Delete :LSEnvironment" "${PLIST}" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "${PLIST}"
+/usr/libexec/PlistBuddy -c "Add :LSEnvironment:PYTHONDONTWRITEBYTECODE string 1" "${PLIST}"
+
 # The upstream launcher transfers control to Contents/Resources/bin/freecad,
 # so macOS exposes that directory as NSBundle.mainBundle at runtime. Sparkle's
 # explicit update target remains the outer semaCAD.app, while this signed mirror

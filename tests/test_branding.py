@@ -52,6 +52,13 @@ class BrandingTests(unittest.TestCase):
             module / "semacad_ui" / "runtime_client.py"
         ).read_text(encoding="utf-8")
         self.assertIn('"sys.dont_write_bytecode=True;"', runtime_client)
+        builder = (ROOT / "scripts/build_dev_app.sh").read_text(encoding="utf-8")
+        signer = (ROOT / "scripts/sign_release.sh").read_text(encoding="utf-8")
+        verifier = (ROOT / "scripts/verify_release_bundle.sh").read_text(
+            encoding="utf-8"
+        )
+        for source in (builder, signer, verifier):
+            self.assertIn("LSEnvironment:PYTHONDONTWRITEBYTECODE", source)
 
     def test_freecad_upstream_simplified_chinese_is_the_default(self) -> None:
         template = ET.parse(ROOT / "packaging/macos/semacad-user.cfg")
@@ -122,6 +129,14 @@ class BrandingTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("Developer ID Application identity is required", creator)
+        self.assertLess(
+            creator.index('verify_release_bundle.sh" "${APP}" --pre-notarization'),
+            creator.index("hdiutil create"),
+        )
+        self.assertLess(
+            creator.index('codesign --verify --deep --strict --verbose=4 "${STAGING}/semaCAD.app"'),
+            creator.index("hdiutil create"),
+        )
         self.assertLess(
             creator.index("hdiutil create"),
             creator.index('codesign --force --timestamp --sign "${IDENTITY}"'),
