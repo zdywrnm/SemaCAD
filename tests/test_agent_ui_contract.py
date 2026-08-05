@@ -93,6 +93,23 @@ class AgentUIContractTests(unittest.TestCase):
                 self.assertTrue(selector.strip().startswith("#SemaCADAgentDock"), selector)
         self.assertIn("color: palette(window-text);", agent_rules)
 
+    def test_global_menu_pins_macos_action_roles(self) -> None:
+        source = (
+            ROOT / "src/workbench/Mod/SemaCAD/semacad_ui/controller.py"
+        ).read_text(encoding="utf-8")
+        menu_source = source[
+            source.index("def _install_global_menu") : source.index(
+                "def set_agent_dock_visible"
+            )
+        ]
+        self.assertIn('menu.menuAction().setData("semaCAD")', menu_source)
+        self.assertIn("menu.menuAction().setMenuRole", menu_source)
+        self.assertIn("QtGui.QAction.MenuRole.NoRole", menu_source)
+        self.assertIn("settings.setMenuRole(QtGui.QAction.MenuRole.PreferencesRole)", menu_source)
+        self.assertIn("check_updates.setMenuRole(QtGui.QAction.MenuRole.NoRole)", menu_source)
+        self.assertIn("recovery.setMenuRole(QtGui.QAction.MenuRole.NoRole)", menu_source)
+        self.assertIn("about.setMenuRole(QtGui.QAction.MenuRole.AboutRole)", menu_source)
+
 
 if __name__ == "__main__":
     unittest.main()

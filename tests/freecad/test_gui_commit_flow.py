@@ -155,6 +155,25 @@ def main() -> None:
     ):
         application.processEvents()
         time.sleep(0.025)
+    semacad_menu = Gui.getMainWindow().findChild(
+        QtWidgets.QMenu, "SemaCADGlobalMenu"
+    )
+    assert semacad_menu is not None
+    semacad_menu_action = semacad_menu.menuAction()
+    assert semacad_menu.title() == "semaCAD"
+    assert semacad_menu_action.text() == "semaCAD"
+    assert semacad_menu_action.data() == "semaCAD"
+    assert {
+        action.text()
+        for action in semacad_menu.actions()
+        if not action.isSeparator()
+    } == {
+        "显示 / 隐藏 OpenVac",
+        "设置…",
+        "检查更新…",
+        "Store / 提交恢复…",
+        "关于 semaCAD",
+    }
     assert workbench_controller._shadow_readiness_started
     assert workbench_controller._shadow_ready, workbench_controller._shadow_readiness_error
     assert workbench_controller.updates.available, workbench_controller.updates.error

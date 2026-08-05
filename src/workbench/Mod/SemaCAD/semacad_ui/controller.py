@@ -14,7 +14,7 @@ import uuid
 
 import FreeCAD as App
 import FreeCADGui as Gui
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.approval import ApprovalService
@@ -229,16 +229,29 @@ class SemaCADController(QtCore.QObject):
             return
         menu = main_window.menuBar().addMenu("semaCAD")
         menu.setObjectName("SemaCADGlobalMenu")
+        menu.menuAction().setObjectName("SemaCADGlobalMenuAction")
+        # FreeCAD's MenuManager retranslation uses QAction.data() as the
+        # native menu translation key. Without it, the next workbench refresh
+        # translates an empty key and clears this top-level title.
+        menu.menuAction().setData("semaCAD")
+        # Qt's macOS text heuristic may otherwise absorb a product-named menu
+        # into the native application menu and hide its app-specific actions.
+        menu.menuAction().setMenuRole(QtGui.QAction.MenuRole.NoRole)
         toggle = menu.addAction("显示 / 隐藏 OpenVac")
+        toggle.setMenuRole(QtGui.QAction.MenuRole.NoRole)
         toggle.setCheckable(True)
         toggle.setChecked(True)
         toggle.toggled.connect(self.set_agent_dock_visible)
-        menu.addAction("设置…", self.show_provider_settings)
-        menu.addAction("检查更新…", self.check_for_updates)
+        settings = menu.addAction("设置…", self.show_provider_settings)
+        settings.setMenuRole(QtGui.QAction.MenuRole.PreferencesRole)
+        check_updates = menu.addAction("检查更新…", self.check_for_updates)
+        check_updates.setMenuRole(QtGui.QAction.MenuRole.NoRole)
         menu.addSeparator()
-        menu.addAction("Store / 提交恢复…", self.show_recovery_menu)
+        recovery = menu.addAction("Store / 提交恢复…", self.show_recovery_menu)
+        recovery.setMenuRole(QtGui.QAction.MenuRole.NoRole)
         menu.addSeparator()
-        menu.addAction("关于 semaCAD", self.about)
+        about = menu.addAction("关于 semaCAD", self.about)
+        about.setMenuRole(QtGui.QAction.MenuRole.AboutRole)
 
     def set_agent_dock_visible(self, visible: bool) -> None:
         if visible:
