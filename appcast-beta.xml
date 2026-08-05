@@ -12,11 +12,11 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:shortVersionString>0.2.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <sparkle:releaseNotesLink sparkle:edSignature="ymZMmpuRlxal/y4JpGubE+SQRprAdI+toxO80XYJFi15navA1nVADArQY4zBdRmrY5arDhIaVIw/XAR6ZxknCA==" sparkle:length="416">https://zdywrnm.github.io/SemaCAD/staging/2026080509/tls-error/semaCAD-0.2.0-beta.1-macOS26-arm64.md</sparkle:releaseNotesLink>
-            <enclosure url="https://self-signed.badssl.com/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg" length="1750234296" type="application/octet-stream" sparkle:edSignature="V3gP7oYIA6Ub+iBAk4aIM3b0FxgYuKu+pEnYW6hf+w65VRpbqycrYPTL8WtT28Zv94jtkOvuZxj2v9MThFveBA=="></enclosure>
+            <sparkle:releaseNotesLink sparkle:edSignature="Bn+QUMfGR6t9uogPRU6OxOc1+8ZKwLTWMZiuR3oDtWBRIMvoltUqqq6buospEUoVYDS5uGXB8E0V10c4SYYIDQ==" sparkle:length="419">https://zdywrnm.github.io/SemaCAD/staging/2026080509/offline/semaCAD-0.2.0-beta.1-macOS26-arm64.md</sparkle:releaseNotesLink>
+            <enclosure url="https://192.0.2.1/semaCAD-0.2.0-beta.1-macOS26-arm64.dmg" length="1750234296" type="application/octet-stream" sparkle:edSignature="V3gP7oYIA6Ub+iBAk4aIM3b0FxgYuKu+pEnYW6hf+w65VRpbqycrYPTL8WtT28Zv94jtkOvuZxj2v9MThFveBA=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: XZRAqZeAsnqPFiM1JwVBaprZL0Zui/+RTHJ/w/gSxG6G8XmtTE75aLW2czSJ8BK7+nZpUJYUPH7Ao7EZQ4iMCg==
-length: 1576
+edSignature: Vd7On0Zis4LDlvcabUrh1q5t1igguAZW9ri0p58c0n5aH72FDb1r3UhXnotUWmbHes7x+tOhH6+fwIUqoADvDw==
+length: 1561
 -->
