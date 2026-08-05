@@ -60,6 +60,8 @@ done
 /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://zdywrnm.github.io/SemaCAD/appcast-beta.xml" "${PROCESS_PLIST}"
 /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey ${SPARKLE_PUBLIC_ED_KEY}" "${PROCESS_PLIST}"
 for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
+  /usr/libexec/PlistBuddy -c "Add :SURelaunchHostBundle bool YES" "${TARGET_PLIST}" 2>/dev/null || \
+    /usr/libexec/PlistBuddy -c "Set :SURelaunchHostBundle YES" "${TARGET_PLIST}"
   /usr/libexec/PlistBuddy -c "Delete :LSEnvironment" "${TARGET_PLIST}" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" "${TARGET_PLIST}"
   /usr/libexec/PlistBuddy \

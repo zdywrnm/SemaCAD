@@ -98,6 +98,7 @@ for ENTRY in \
   'SUEnableJavaScript bool NO' \
   'SUVerifyUpdateBeforeExtraction bool YES' \
   'SURequireSignedFeed bool YES' \
+  'SURelaunchHostBundle bool YES' \
   'SUSignedFeedFailureExpirationInterval integer 0'; do
   KEY=${ENTRY%% *}
   REST=${ENTRY#* }

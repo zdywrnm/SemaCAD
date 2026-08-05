@@ -89,6 +89,42 @@ NSBundle *semaCADHostBundle()
         [NSProcessInfo processInfo].arguments.firstObject
     );
 }
+
+bool bundleHasIdentityAndBuild(NSBundle *bundle)
+{
+    if (bundle == nil) {
+        return false;
+    }
+    NSString *identifier = bundle.bundleIdentifier;
+    NSString *build = [[bundle objectForInfoDictionaryKey:@"CFBundleVersion"] description];
+    return identifier.length > 0 && build.length > 0;
+}
+
+NSBundle *semaCADRunningApplicationBundle(NSBundle *hostBundle)
+{
+    // semaCAD's outer bundle is the update target, but FreeCAD's launcher
+    // transfers execution to Contents/Resources/bin/freecad. AppKit therefore
+    // identifies the live process with that inner runtime bundle. Sparkle must
+    // wait for the bundle that actually owns the process; otherwise it sees no
+    // running application and installs without invoking the dirty-document
+    // postpone delegate.
+    NSBundle *runtimeBundle = [NSBundle mainBundle];
+    if (!bundleHasIdentityAndBuild(hostBundle) || !bundleHasIdentityAndBuild(runtimeBundle)) {
+        return nil;
+    }
+
+    NSString *hostPath = hostBundle.bundlePath.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    NSString *runtimePath = runtimeBundle.bundlePath.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    if ([runtimePath isEqualToString:hostPath]) {
+        return runtimeBundle;
+    }
+
+    NSString *hostPrefix = [hostPath stringByAppendingString:@"/"];
+    if (![runtimePath hasPrefix:hostPrefix]) {
+        return nil;
+    }
+    return runtimeBundle;
+}
 }
 
 @interface SemaCADUpdaterDelegate : NSObject <SPUUpdaterDelegate>
@@ -149,17 +185,25 @@ int semacad_updater_initialize(
                 gLastError = "Unable to locate a valid semaCAD application bundle with identifier and build";
                 return -3;
             }
+            NSBundle *applicationBundle = semaCADRunningApplicationBundle(hostBundle);
+            if (applicationBundle == nil) {
+                gUpdaterDelegate = nil;
+                gLastError = "Unable to locate semaCAD's running application bundle inside the update host";
+                return -3;
+            }
             NSLog(
-                @"semaCAD updater host bundle %@ build %@",
+                @"semaCAD updater host bundle %@ build %@; running application bundle %@ at %@",
                 hostBundle.bundleIdentifier,
-                [hostBundle objectForInfoDictionaryKey:@"CFBundleVersion"]
+                [hostBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+                applicationBundle.bundleIdentifier,
+                applicationBundle.bundlePath
             );
             gUpdaterDelegate.userDriver = [[SPUStandardUserDriver alloc]
                 initWithHostBundle:hostBundle
                 delegate:nil];
             gUpdaterDelegate.updater = [[SPUUpdater alloc]
                 initWithHostBundle:hostBundle
-                applicationBundle:hostBundle
+                applicationBundle:applicationBundle
                 userDriver:gUpdaterDelegate.userDriver
                 delegate:gUpdaterDelegate];
             NSError *startError = nil;

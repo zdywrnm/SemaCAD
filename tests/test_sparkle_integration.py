@@ -24,7 +24,11 @@ class SparkleIntegrationTests(unittest.TestCase):
         self.assertIn("SPUUpdater", bridge)
         self.assertIn("SPUStandardUserDriver", bridge)
         self.assertIn("initWithHostBundle:hostBundle", bridge)
-        self.assertIn("applicationBundle:hostBundle", bridge)
+        self.assertIn("applicationBundle:applicationBundle", bridge)
+        self.assertIn("semaCADRunningApplicationBundle", bridge)
+        self.assertIn("[NSBundle mainBundle]", bridge)
+        self.assertIn("[runtimePath hasPrefix:hostPrefix]", bridge)
+        self.assertNotIn("applicationBundle:hostBundle", bridge)
         self.assertIn("[NSThread isMainThread]", bridge)
         self.assertIn("shouldPostponeRelaunchForUpdate", bridge)
         self.assertIn("allowedChannelsForUpdater", bridge)
@@ -86,11 +90,14 @@ class SparkleIntegrationTests(unittest.TestCase):
             "SUEnableJavaScript": "NO",
             "SUVerifyUpdateBeforeExtraction": "YES",
             "SURequireSignedFeed": "YES",
+            "SURelaunchHostBundle": "YES",
             "SUSignedFeedFailureExpirationInterval": "0",
         }
         for key, value in expected.items():
             self.assertIn(key, build)
             self.assertIn(value, build)
+        self.assertIn("SURelaunchHostBundle", signer)
+        self.assertIn("Sparkle must relaunch the outer semaCAD host bundle", verifier)
 
         controller = (
             ROOT / "src/workbench/Mod/SemaCAD/semacad_ui/controller.py"

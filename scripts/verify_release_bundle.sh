@@ -73,6 +73,12 @@ if [[ "${RUNTIME_SIGN_DETAILS}" != *"Identifier=com.semacad.desktop.runtime"* ||
 fi
 for TARGET_PLIST in "${PLIST}" "${PROCESS_PLIST}"; do
   if ! /usr/libexec/PlistBuddy \
+      -c "Print :SURelaunchHostBundle" "${TARGET_PLIST}" | \
+      tr '[:upper:]' '[:lower:]' | rg -qx 'true'; then
+    print -u2 "Release gate failed: Sparkle must relaunch the outer semaCAD host bundle"
+    exit 43
+  fi
+  if ! /usr/libexec/PlistBuddy \
       -c "Print :LSEnvironment:PYTHONDONTWRITEBYTECODE" "${TARGET_PLIST}" | \
       rg -qx '1'; then
     print -u2 "Release gate failed: semaCAD launch may modify signed bytecode resources"
@@ -198,6 +204,7 @@ for SETTING in \
   'SUEnableJavaScript:false' \
   'SUVerifyUpdateBeforeExtraction:true' \
   'SURequireSignedFeed:true' \
+  'SURelaunchHostBundle:true' \
   'SUSignedFeedFailureExpirationInterval:0'; do
   KEY=${SETTING%%:*}
   VALUE=${SETTING#*:}
