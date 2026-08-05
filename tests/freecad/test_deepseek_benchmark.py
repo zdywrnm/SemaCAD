@@ -31,6 +31,7 @@ from semacad_core.conversation import (
 from semacad_core.context import DisclosurePolicy, build_provider_context
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
+from semacad_core.plan_revision import build_harness_plan_revision_prompt
 from semacad_core.protocol import CandidatePlan, SemaRef
 from semacad_freecad.adapter import FreeCADDocumentAdapter
 from semacad_freecad.snapshot import build_snapshot
@@ -563,10 +564,12 @@ def run_once(
                 else "ROUTING_NOT_PROMOTED"
             )
             return False, 0, code, detail
-        revision_prompt = turn_result.normalized_prompt
+        original_prompt = turn_result.normalized_prompt
+        revision_prompt = original_prompt
         last_code = ErrorCode.VALIDATION_FAILED.value
         for revision in range(MAX_REVISIONS + 1):
             result = None
+            plan = None
             try:
                 result = provider_request_with_retry(
                     client,
@@ -634,21 +637,18 @@ def run_once(
                     return False, revision, last_code, detail
                 if revision >= MAX_REVISIONS:
                     return False, revision, last_code, detail
+                if plan is None:
+                    return False, revision, last_code, detail
                 messages = []
-                revision_prompt = (
-                    "本地基准 Harness 拒绝了上一候选计划。保持同一 taskId，只修订计划，"
-                    "不要声称已提交。诊断："
-                    + json.dumps(
-                        {
-                            "phase": "compile_or_shadow",
-                            "code": last_code,
-                            "message": message,
-                            "revision": revision + 1,
-                            "maximumRevisions": MAX_REVISIONS,
-                        },
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    )
+                revision_prompt = build_harness_plan_revision_prompt(
+                    task_id=task_id,
+                    original_prompt=original_prompt,
+                    previous_plan=plan,
+                    phase="compile_or_shadow",
+                    code=last_code,
+                    message=message,
+                    revision=revision + 1,
+                    maximum_revisions=MAX_REVISIONS,
                 )
         return False, MAX_REVISIONS, last_code, None
     finally:
