@@ -40,6 +40,10 @@ from semacad_core.conversation import (
 )
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.operations import compile_manifest
+from semacad_core.plan_revision import (
+    build_harness_plan_revision_prompt,
+    build_user_plan_revision_prompt,
+)
 from semacad_core.protocol import CandidatePlan, SUPPORTED_OPERATION_KINDS
 from semacad_core.store import (
     CompanionStore,
@@ -1536,20 +1540,15 @@ class SemaCADController(QtCore.QObject):
             )
             return
         source.revision_count += 1
-        revision_prompt = (
-            "上一候选计划未通过本地 Harness。只修订候选计划，不要声称已经提交；"
-            "保持相同 taskId，并使用已披露的操作 Schema。诊断："
-            + json.dumps(
-                {
-                    "phase": phase,
-                    "code": code,
-                    "message": message,
-                    "revision": source.revision_count,
-                    "maximumRevisions": self.MAX_HARNESS_REVISIONS,
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+        revision_prompt = build_harness_plan_revision_prompt(
+            task_id=task_id,
+            original_prompt=source.original_prompt,
+            previous_plan=plan,
+            phase=phase,
+            code=code,
+            message=message,
+            revision=source.revision_count,
+            maximum_revisions=self.MAX_HARNESS_REVISIONS,
         )
         try:
             blocked = self.agent.block(task_id, f"Harness {phase}: {code} {message}")
@@ -1600,6 +1599,7 @@ class SemaCADController(QtCore.QObject):
         if source is None:
             dock.show_error("计划对应的本地基态已失效，请重新提交任务。")
             return
+        previous_plan = self.agent.state(task_id).candidate_plan
         self._clear_geometry_preview(source.document)
         self._discard_pending_preview(task_id=task_id)
         try:
@@ -1612,9 +1612,11 @@ class SemaCADController(QtCore.QObject):
         dock.show_event(state.events[-1])
         dock.invalidate_preview(state, "旧计划、manifest、预览和批准均已失效。")
         dock.set_busy(True, "正在根据反馈修改计划…")
-        revision_prompt = (
-            "用户要求修改当前候选计划。保持相同 taskId；不要声称已经试算或提交。"
-            "用户反馈：" + feedback
+        revision_prompt = build_user_plan_revision_prompt(
+            task_id=task_id,
+            original_prompt=source.original_prompt,
+            previous_plan=previous_plan,
+            feedback=feedback,
         )
         self._send_provider_request(task_id, revision_prompt, dock)
 

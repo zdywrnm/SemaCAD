@@ -5,6 +5,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import time
@@ -320,6 +321,10 @@ def main() -> None:
     )
     assert len(revision_requests) == 1
     assert revision_requests[0][0] == "provider.plan"
+    harness_revision_payload = json.loads(revision_requests[0][1]["prompt"])
+    assert harness_revision_payload["originalRequest"] == "创建零件"
+    assert harness_revision_payload["previousCandidatePlan"]["taskId"] == revision_task
+    assert harness_revision_payload["revision"]["kind"] == "harness_diagnostic"
     serialized_revision = str(revision_requests[0][1])
     assert "/Users/private" not in serialized_revision
     assert "VALIDATION_FAILED" in serialized_revision
@@ -333,6 +338,64 @@ def main() -> None:
     )
     assert len(revision_requests) == 1
     assert controller.agent.state(revision_task).phase.value == "BLOCKED"
+
+    user_revision_task = "gui-user-revision-test"
+    user_revision_plan = CandidatePlan(
+        task_id=user_revision_task,
+        summary="创建外径 80 mm 的六孔法兰",
+        proposed_operations=(),
+        clarification_questions=("是否沿 +Z 拉伸？",),
+    )
+    user_revision_context = ProviderContext(
+        task_id=user_revision_task,
+        document_instance_id=document_id,
+        base_revision=0,
+        objects=(),
+        bound_refs=(),
+        capabilities=("L2:create_body",),
+        disclosure_categories=("capability.schema",),
+    )
+    controller._plan_sources[user_revision_task] = PlanSession(
+        document=document,
+        snapshot=snapshot,
+        provider_context=user_revision_context,
+        original_prompt="创建外径80毫米、厚10毫米、孔径6毫米的六孔法兰",
+    )
+    controller.agent.submit(
+        "创建外径80毫米、厚10毫米、孔径6毫米的六孔法兰",
+        "plan",
+        "high",
+        document_instance_id=document_id,
+        base_revision=0,
+        task_id=user_revision_task,
+    )
+    controller.agent.accept_candidate(
+        user_revision_plan,
+        task_id=user_revision_task,
+        generation=0,
+        document_instance_id=document_id,
+        base_revision=0,
+        provider_revision=1,
+    )
+    user_revision_requests = []
+    controller.runtime_request = lambda method, params, on_success, on_failure: user_revision_requests.append(
+        (method, params)
+    )
+    controller.revise_plan(
+        user_revision_task,
+        "确认 XY 平面并沿 +Z 拉伸",
+        dock,
+    )
+    assert len(user_revision_requests) == 1
+    assert user_revision_requests[0][0] == "provider.plan"
+    user_revision_payload = json.loads(user_revision_requests[0][1]["prompt"])
+    assert "外径80毫米" in user_revision_payload["originalRequest"]
+    assert user_revision_payload["previousCandidatePlan"]["taskId"] == user_revision_task
+    assert user_revision_payload["revision"] == {
+        "kind": "user_feedback",
+        "feedback": "确认 XY 平面并沿 +Z 拉伸",
+    }
+    assert "reasoning_content" not in user_revision_requests[0][1]["prompt"]
     controller.runtime_request = real_runtime_request
     from pivy import coin  # noqa: F401 - registers SWIG scenegraph wrappers
 

@@ -296,6 +296,36 @@ class StoreTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_agent_run_preserves_long_visible_prompt_for_restart_revision(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            store = open_store(Path(directory))
+            try:
+                prompt = (
+                    "创建六孔法兰；外径80毫米、厚10毫米、节圆半径25毫米、孔径6毫米。"
+                    + ("保留完整参数说明。" * 100)
+                    + " api_key=private-token /Users/alice/private.FCStd"
+                )
+                state = AgentRunState.start(
+                    task_id="task-long-prompt",
+                    document_instance_id="doc-safe",
+                    base_revision=7,
+                    prompt=prompt,
+                    mode=AgentMode.PLAN,
+                    reasoning_effort=ReasoningEffort.HIGH,
+                )
+                store.save_agent_run(state)
+
+                restored = store.load_agent_run_state("task-long-prompt")
+                self.assertIsNotNone(restored)
+                self.assertGreater(len(restored.prompt), 512)
+                self.assertIn("节圆半径25毫米", restored.prompt)
+                self.assertIn("保留完整参数说明", restored.prompt)
+                self.assertNotIn("private-token", restored.prompt)
+                self.assertNotIn("/Users/alice", restored.prompt)
+                self.assertLessEqual(len(restored.prompt), 16_384)
+            finally:
+                store.close()
+
     def test_restore_preserves_current_database_before_compatible_restore(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

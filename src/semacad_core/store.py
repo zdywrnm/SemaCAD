@@ -1018,7 +1018,10 @@ class CompanionStore:
             if state.candidate_plan is not None
             else None
         )
-        prompt = sanitize_agent_message(state.prompt)
+        # A modeling request is visible conversation text, not a short timeline
+        # diagnostic. Preserve its complete safe projection so a restarted plan
+        # revision retains every explicit dimension.
+        prompt = sanitize_visible_message(state.prompt)
         preview_summary = (
             sanitize_agent_message(state.preview_summary)
             if state.preview_summary is not None
