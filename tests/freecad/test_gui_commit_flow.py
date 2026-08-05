@@ -406,6 +406,11 @@ def main() -> None:
     application.processEvents()
     assert controller._pending_preview is not None
     assert controller._preview_overlay is not None
+    # The harness deliberately hides the whole FreeCAD main window above, so
+    # QWidget.isVisible() must be false for every descendant. Verify that the
+    # card itself is no longer explicitly hidden; it will render when the
+    # parent dock is visible in the real application.
+    assert not dock.plan_card.isHidden()
     assert view_root.getNumChildren() == children_before + 1
     assert dock.confirm_button.isEnabled()
     assert document.getObject("Body") is None

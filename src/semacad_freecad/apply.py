@@ -10,6 +10,7 @@ import Part
 import Sketcher
 
 from semacad_core.errors import ErrorCode, SemaError
+from semacad_core.operations import SHAPE_PRODUCING_OPERATION_KINDS
 from semacad_core.protocol import Operation, OperationManifest, SemaRef
 
 from .units import quantity_to_freecad_number
@@ -34,6 +35,19 @@ class OperationExecutor:
                     f"FreeCAD adapter does not implement {operation.kind}",
                 )
             method(operation)
+            if operation.kind in SHAPE_PRODUCING_OPERATION_KINDS:
+                body = self._body(operation.target_body)
+                feature = self._object(operation.arguments["nameHint"])
+                if feature not in body.Group:
+                    raise SemaError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "shape-producing feature is outside its target Body",
+                    )
+                # FreeCAD does not consistently advance Body.Tip when a
+                # transform feature receives its Originals after creation.
+                # The manifest order is authoritative, so make the final
+                # feature explicit instead of leaving a stale seed as Tip.
+                body.Tip = feature
 
     def _new_object(self, body: Any | None, type_id: str, name: str, label: str) -> Any:
         if not SAFE_NAME.fullmatch(name):

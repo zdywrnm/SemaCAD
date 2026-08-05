@@ -37,6 +37,35 @@ MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_PROVIDER_PLANNING_SECONDS = 240.0
 MAX_PRELOADED_OPERATION_CONTRACTS = 8
 
+CIRCULAR_FLANGE_L2_SEQUENCES = frozenset(
+    {
+        (
+            "create_body",
+            "create_sketch",
+            "add_sketch_geometry",
+            "add_sketch_constraints",
+            "create_pad",
+            "create_sketch",
+            "add_sketch_geometry",
+            "add_sketch_constraints",
+            "create_hole",
+            "create_polar_pattern",
+        ),
+        (
+            "create_body",
+            "create_sketch",
+            "add_sketch_geometry",
+            "add_sketch_constraints",
+            "create_pad",
+            "create_sketch",
+            "add_sketch_geometry",
+            "add_sketch_constraints",
+            "create_pocket",
+            "create_polar_pattern",
+        ),
+    }
+)
+
 
 OPERATION_SEMANTIC_RULES: Mapping[str, tuple[str, ...]] = {
     "create_body": (
@@ -296,6 +325,33 @@ def candidate_plan_tool(
             },
         },
     }
+
+
+def _required_maintained_recipe(
+    candidate: CandidatePlan,
+    disclosed_recipes: Sequence[str],
+) -> str | None:
+    recipe = "recipe_circular_flange_hole_pattern"
+    if recipe not in disclosed_recipes:
+        return None
+    operations = candidate.proposed_operations
+    kinds = tuple(operation.kind for operation in candidate.proposed_operations)
+    if kinds not in CIRCULAR_FLANGE_L2_SEQUENCES:
+        return None
+    if len({operation.target_body for operation in operations}) != 1:
+        return None
+    base_geometry = operations[2].arguments.get("geometry")
+    hole_geometry = operations[6].arguments.get("geometry")
+    if (
+        isinstance(base_geometry, list)
+        and len(base_geometry) == 1
+        and base_geometry[0].get("kind") == "circle"
+        and isinstance(hole_geometry, list)
+        and len(hole_geometry) == 1
+        and hole_geometry[0].get("kind") == "circle"
+    ):
+        return recipe
+    return None
 
 
 def readonly_tools() -> list[dict[str, Any]]:
@@ -802,7 +858,7 @@ class DeepSeekProvider:
             candidate_plan_tool(disclosed_l2),
             *(recipe_tool(name) for name in disclosed_recipes),
         ]
-        force_candidate_plan = False
+        forced_terminal_tool: str | None = None
         disclosed_contracts = set(preloaded_contracts)
         disclosed_contracts.update(_disclosed_contracts_from_messages(prior_messages))
         plan_revisions = 0
@@ -818,9 +874,9 @@ class DeepSeekProvider:
                 "tool_choice": (
                     {
                         "type": "function",
-                        "function": {"name": "propose_candidate_plan"},
+                        "function": {"name": forced_terminal_tool},
                     }
-                    if force_candidate_plan
+                    if forced_terminal_tool is not None
                     else "auto"
                 ),
                 "stream": False,
@@ -876,7 +932,7 @@ class DeepSeekProvider:
                 # Provider prose is never interpreted as an executable plan.
                 # Retry against the same disclosed context with the one
                 # schema-constrained terminal tool forced.
-                force_candidate_plan = True
+                forced_terminal_tool = "propose_candidate_plan"
                 continue
             if not isinstance(calls, list):
                 raise SemaError(ErrorCode.INVALID_SCHEMA, "DeepSeek tool_calls must be an array")
@@ -887,7 +943,7 @@ class DeepSeekProvider:
                 "tool_calls": calls,
             }
             conversation.append(assistant)
-            force_candidate_plan = False
+            forced_terminal_tool = None
             plan: CandidatePlan | None = None
             terminal_call_count = 0
             for call in calls:
@@ -924,32 +980,55 @@ class DeepSeekProvider:
                             ),
                         }
                     else:
-                        missing_contracts = sorted(
-                            {item.kind for item in candidate.proposed_operations}
-                            .difference(disclosed_contracts)
+                        required_recipe = _required_maintained_recipe(
+                            candidate,
+                            disclosed_recipes,
                         )
-                        if missing_contracts:
+                        if required_recipe is not None:
                             plan_revisions += 1
                             if plan_revisions > 3:
                                 raise SemaError(
                                     ErrorCode.PROVIDER_ERROR,
                                     "DeepSeek exceeded CandidatePlan revision limit",
                                 )
-                            supplied = {
-                                kind: operation_contract(kind) for kind in missing_contracts
-                            }
-                            disclosed_contracts.update(missing_contracts)
+                            forced_terminal_tool = required_recipe
                             result = {
                                 "status": "revision_required",
-                                "diagnostic": "CandidatePlan used operation contracts not yet inspected",
-                                "operationContracts": supplied,
+                                "code": ErrorCode.VALIDATION_FAILED.value,
+                                "recipe": required_recipe,
+                                "diagnostic": (
+                                    "This exact feature sequence has a disclosed maintained L3 recipe. "
+                                    "Call that recipe so the local Harness binds the pad face and "
+                                    "constructs the subtractive pattern safely."
+                                ),
                             }
                         else:
-                            plan = candidate
-                            result = {
-                                "status": "received_by_local_harness",
-                                "candidatePlan": plan.to_dict(),
-                            }
+                            missing_contracts = sorted(
+                                {item.kind for item in candidate.proposed_operations}
+                                .difference(disclosed_contracts)
+                            )
+                            if missing_contracts:
+                                plan_revisions += 1
+                                if plan_revisions > 3:
+                                    raise SemaError(
+                                        ErrorCode.PROVIDER_ERROR,
+                                        "DeepSeek exceeded CandidatePlan revision limit",
+                                    )
+                                supplied = {
+                                    kind: operation_contract(kind) for kind in missing_contracts
+                                }
+                                disclosed_contracts.update(missing_contracts)
+                                result = {
+                                    "status": "revision_required",
+                                    "diagnostic": "CandidatePlan used operation contracts not yet inspected",
+                                    "operationContracts": supplied,
+                                }
+                            else:
+                                plan = candidate
+                                result = {
+                                    "status": "received_by_local_harness",
+                                    "candidatePlan": plan.to_dict(),
+                                }
                 elif tool_name in disclosed_recipes:
                     terminal_call_count += 1
                     if terminal_call_count > 1:
@@ -966,6 +1045,7 @@ class DeepSeekProvider:
                         )
                     except (KeyError, TypeError, json.JSONDecodeError, SemaError):
                         plan = None
+                        forced_terminal_tool = tool_name
                         plan_revisions += 1
                         if plan_revisions > 3:
                             raise SemaError(

@@ -16,8 +16,23 @@ MANDATORY_INVARIANTS = (
     "body.singleSolid",
     "body.tipConsistent",
     "references.resolved",
+    "operations.effectful",
     "agentEditedSketches.fullyConstrained",
     "stockFreeCADObjectsOnly",
+)
+
+SHAPE_PRODUCING_OPERATION_KINDS = frozenset(
+    {
+        "create_pad",
+        "create_pocket",
+        "create_revolve",
+        "create_hole",
+        "create_fillet",
+        "create_chamfer",
+        "create_mirror",
+        "create_linear_pattern",
+        "create_polar_pattern",
+    }
 )
 
 PROTOCOL_DIMENSIONS = frozenset({"length", "angle", "area", "volume", "dimensionless"})

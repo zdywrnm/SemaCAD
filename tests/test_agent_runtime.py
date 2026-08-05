@@ -11,6 +11,7 @@ from semacad_agent.providers import (
     PreviewMockProvider,
     ProviderReply,
     TurnReply,
+    _required_maintained_recipe,
     _readonly_result,
     operation_contract,
 )
@@ -18,6 +19,7 @@ from semacad_agent.runtime import AgentRuntimeService
 from semacad_core.errors import ErrorCode, SemaError
 from semacad_core.conversation import AppHelpContext, AssistantReply, ModelingIntent
 from semacad_core.protocol import CandidatePlan, ProviderContext, SCHEMA_VERSION, SemaRef
+from semacad_core.recipes import expand_recipe
 
 
 def context() -> ProviderContext:
@@ -102,6 +104,29 @@ def base_pad_pocket_recipe_arguments() -> dict[str, object]:
         "pocketCenter": point("0", "0"),
         "pocketRadius": quantity("0.006"),
         "pocketLength": quantity("0.005"),
+    }
+
+
+def circular_flange_recipe_arguments() -> dict[str, object]:
+    quantity = lambda value, dimension="length": {
+        "dimension": dimension,
+        "siValue": value,
+    }
+    point = lambda x, y: {"x": quantity(x), "y": quantity(y)}
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "taskId": "task-1",
+        "summary": "创建六孔圆法兰",
+        "targetBody": "Body",
+        "supportPlane": "XY_Plane",
+        "baseCenter": point("0", "0"),
+        "baseRadius": quantity("0.04"),
+        "padLength": quantity("0.01"),
+        "holeCenter": point("0.025", "0"),
+        "holeDiameter": quantity("0.006"),
+        "patternAxis": "Z_Axis",
+        "occurrences": 6,
+        "totalAngle": quantity("6.283185307179586", "angle"),
     }
 
 
@@ -787,6 +812,115 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("MUST call that recipe directly", system_prompt)
         self.assertIn("never invent a value", system_prompt)
         self.assertIn("divide millimetres by 1000", system_prompt)
+
+    def test_exact_circular_flange_l2_sequence_is_forced_to_maintained_recipe(self) -> None:
+        recipe_arguments = circular_flange_recipe_arguments()
+        bypass_candidate = expand_recipe(
+            "recipe_circular_flange_hole_pattern",
+            recipe_arguments,
+            document_instance_id="doc-1",
+            base_revision=0,
+        ).to_dict()
+        responses = [
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "rebuild it with low-level operations",
+                    "tool_calls": [{
+                        "id": "bypass-l2",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_candidate_plan",
+                            "arguments": json.dumps(bypass_candidate),
+                        },
+                    }],
+                }}]
+            },
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "use maintained recipe",
+                    "tool_calls": [{
+                        "id": "flange-recipe",
+                        "type": "function",
+                        "function": {
+                            "name": "recipe_circular_flange_hole_pattern",
+                            "arguments": json.dumps(recipe_arguments),
+                        },
+                    }],
+                }}]
+            },
+        ]
+        bodies = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        capabilities = (
+            "L3:recipe_circular_flange_hole_pattern",
+            *(f"L2:{operation.kind}" for operation in expand_recipe(
+                "recipe_circular_flange_hole_pattern",
+                recipe_arguments,
+                document_instance_id="doc-1",
+                base_revision=0,
+            ).proposed_operations),
+        )
+        recipe_context = ProviderContext(
+            task_id="task-1",
+            document_instance_id="doc-1",
+            base_revision=0,
+            objects=(),
+            bound_refs=(),
+            capabilities=capabilities,
+            disclosure_categories=("capability.schema",),
+        )
+        reply = DeepSeekProvider(opener=opener).plan(
+            api_key="secret",
+            prompt="创建六孔圆法兰",
+            context=recipe_context,
+            thinking=True,
+        )
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(
+            bodies[1]["tool_choice"],
+            {
+                "type": "function",
+                "function": {"name": "recipe_circular_flange_hole_pattern"},
+            },
+        )
+        revision = json.loads(bodies[1]["messages"][-1]["content"])
+        self.assertEqual(revision["status"], "revision_required")
+        self.assertEqual(revision["recipe"], "recipe_circular_flange_hole_pattern")
+        kinds = tuple(operation.kind for operation in reply.candidate_plan.proposed_operations)
+        self.assertIn("create_hole", kinds)
+        self.assertEqual(kinds[-1], "create_polar_pattern")
+
+    def test_rectangular_pad_hole_pattern_is_not_misclassified_as_circular_flange(self) -> None:
+        recipe_arguments = circular_flange_recipe_arguments()
+        raw = expand_recipe(
+            "recipe_circular_flange_hole_pattern",
+            recipe_arguments,
+            document_instance_id="doc-1",
+            base_revision=0,
+        ).to_dict()
+        raw["proposedOperations"][2]["arguments"]["geometry"] = [{
+            "kind": "rectangle",
+            "geometryId": "BaseRectangle",
+            "origin": {
+                "x": {"dimension": "length", "siValue": "-0.04"},
+                "y": {"dimension": "length", "siValue": "-0.04"},
+            },
+            "width": {"dimension": "length", "siValue": "0.08"},
+            "height": {"dimension": "length", "siValue": "0.08"},
+        }]
+        candidate = CandidatePlan.from_dict(raw)
+        self.assertIsNone(
+            _required_maintained_recipe(
+                candidate,
+                ("recipe_circular_flange_hole_pattern",),
+            )
+        )
 
     def test_context_bound_l3_recipe_uses_local_document_identity(self) -> None:
         raw = {

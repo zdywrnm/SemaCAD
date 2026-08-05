@@ -221,14 +221,17 @@ def worker() -> ShadowWorkerRunner:
 def replay_three_times(runner, base_path, manifest, case_root, runs):
     fingerprints = []
     durations = []
+    last_preview_path = None
     for run in range(runs):
         started = time.monotonic()
         preview = runner.simulate(base_path, manifest, case_root / f"run-{run + 1}")
         durations.append(time.monotonic() - started)
         fingerprints.append(preview.preview_result_fingerprint)
         assert preview.preview_artifact and Path(preview.preview_artifact).is_file()
+        last_preview_path = Path(preview.preview_artifact)
     assert len(set(fingerprints)) == 1, "repeated Shadow runs produced different fingerprints"
-    return durations, fingerprints[0]
+    assert last_preview_path is not None
+    return durations, fingerprints[0], last_preview_path
 
 
 def validate_stock_result(result_path: Path) -> None:
@@ -245,12 +248,44 @@ def validate_stock_result(result_path: Path) -> None:
         App.closeDocument(reopened.Name)
 
 
-def apply_formally(adapter, manifest, expected_fingerprint: str, result_path: Path) -> None:
+def apply_formally(
+    adapter,
+    manifest,
+    expected_fingerprint: str,
+    preview_path: Path,
+    result_path: Path,
+) -> None:
     adapter.begin_transaction(manifest.operation_id)
     adapter.apply_manifest(manifest)
     report = adapter.validate_result(manifest)
     assert report.valid, report.diagnostics
-    assert report.result_fingerprint == expected_fingerprint
+    if report.result_fingerprint != expected_fingerprint:
+        preview_doc = App.openDocument(str(preview_path))
+        try:
+            preview_adapter = FreeCADDocumentAdapter(
+                preview_doc,
+                document_instance_id=manifest.document_instance_id,
+                base_revision=manifest.base_revision,
+                checkpoint_root=preview_path.parent / "fingerprint-diagnostics",
+            )
+            expected_state = preview_adapter._result_state(
+                manifest.operations[0].target_body
+            )
+            actual_state = adapter._result_state(manifest.operations[0].target_body)
+            before = json.dumps(
+                expected_state, ensure_ascii=False, indent=2, sort_keys=True
+            ).splitlines()
+            after = json.dumps(
+                actual_state, ensure_ascii=False, indent=2, sort_keys=True
+            ).splitlines()
+            difference = "\n".join(
+                difflib.unified_diff(before, after, fromfile="shadow", tofile="formal")
+            )
+        finally:
+            App.closeDocument(preview_doc.Name)
+        raise AssertionError(
+            "formal result fingerprint differs from Shadow:\n" + difference
+        )
     adapter.commit_transaction()
     result_path.parent.mkdir(parents=True, exist_ok=True)
     adapter.doc.saveCopy(str(result_path))
@@ -289,7 +324,7 @@ def new_part_case(case_id, operations, root, runner, runs):
         base_path = root / case_id / "base.FCStd"
         base_path.parent.mkdir(parents=True)
         doc.saveCopy(str(base_path))
-        durations, fingerprint = replay_three_times(
+        durations, fingerprint, preview_path = replay_three_times(
             runner, base_path, manifest, root / case_id, runs
         )
         adapter = FreeCADDocumentAdapter(
@@ -299,7 +334,7 @@ def new_part_case(case_id, operations, root, runner, runs):
             checkpoint_root=root / case_id / "formal-checkpoints",
         )
         result_path = root / case_id / "result.FCStd"
-        apply_formally(adapter, manifest, fingerprint, result_path)
+        apply_formally(adapter, manifest, fingerprint, preview_path, result_path)
     finally:
         App.closeDocument(doc.Name)
     validate_stock_result(result_path)
@@ -344,11 +379,17 @@ def existing_part_case(case_id, fixture_operations, modify_operations, root, run
         base_path = root / case_id / "base.FCStd"
         doc.saveCopy(str(base_path))
         assert_saved_base_matches(snapshot, modify_manifest, base_path)
-        durations, fingerprint = replay_three_times(
+        durations, fingerprint, preview_path = replay_three_times(
             runner, base_path, modify_manifest, root / case_id, runs
         )
         result_path = root / case_id / "result.FCStd"
-        apply_formally(adapter, modify_manifest, fingerprint, result_path)
+        apply_formally(
+            adapter,
+            modify_manifest,
+            fingerprint,
+            preview_path,
+            result_path,
+        )
     finally:
         App.closeDocument(doc.Name)
     validate_stock_result(result_path)

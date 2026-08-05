@@ -730,6 +730,7 @@ class AgentDock(QtWidgets.QDockWidget):
 
     def show_preview(self, preview, state=None) -> None:
         self.current_state = state or self.current_state
+        self.plan_card.setVisible(True)
         lines: list[str] = []
         for item in preview.feature_diff:
             lines.append(f"• {item.get('change')}: {item.get('name')} ({item.get('typeId')})")

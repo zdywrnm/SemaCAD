@@ -230,12 +230,106 @@ def apply_new_case(case_id: str, operations: tuple[Operation, ...], root: Path) 
         body = reopened.getObject("Body")
         assert body is not None and body.Tip is not None
         assert body.Tip in body.Group
+        feature_kinds = {
+            "create_pad",
+            "create_pocket",
+            "create_revolve",
+            "create_hole",
+            "create_fillet",
+            "create_chamfer",
+            "create_mirror",
+            "create_linear_pattern",
+            "create_polar_pattern",
+        }
+        expected_tip = next(
+            operation.arguments["nameHint"]
+            for operation in reversed(operations)
+            if operation.kind in feature_kinds
+        )
+        assert body.Tip.Name == expected_tip, (case_id, body.Tip.Name, expected_tip)
         assert body.Tip.Shape.isValid()
         assert len(body.Tip.Shape.Solids) == 1
         assert all(not obj.TypeId.startswith("Sema") for obj in reopened.Objects)
+        if case_id == "l3-circular-flange":
+            pad = reopened.getObject("Pad")
+            hole = reopened.getObject("Hole")
+            pattern = reopened.getObject("PolarPattern")
+            assert pad is not None and hole is not None and pattern is not None
+            assert body.Tip is pattern
+            assert int(pattern.Occurrences) == 6
+            assert pad.Shape.Volume > hole.Shape.Volume > pattern.Shape.Volume > 0
+            assert len(hole.Shape.Faces) > len(pad.Shape.Faces)
+            assert len(pattern.Shape.Faces) > len(hole.Shape.Faces)
+            assert len(pattern.Shape.Faces) >= 9
     finally:
         App.closeDocument(reopened.Name)
     return result_path
+
+
+def assert_noop_subtractive_pattern_is_rejected(root: Path) -> None:
+    doc = App.newDocument("noopsubtractivepattern")
+    document_id = "noop-subtractive-pattern"
+    operations = (
+        *circle_recipe_case(),
+        *circle_sketch(
+            sketch="NoOpHoleSketch",
+            support="XY_Plane",
+            center_x="0.025",
+            center_y="0",
+            radius="0.003",
+            prefix="NoOpHole",
+        ),
+        Operation(
+            kind="create_pocket",
+            target_body="Body",
+            arguments={
+                "nameHint": "NoOpPocket",
+                "label": "错误方向通孔",
+                "sketch": "NoOpHoleSketch",
+                "throughAll": True,
+                "reversed": False,
+                "midplane": False,
+            },
+            write_names=("NoOpPocket",),
+        ),
+        Operation(
+            kind="create_polar_pattern",
+            target_body="Body",
+            arguments={
+                "nameHint": "NoOpPattern",
+                "label": "无效孔阵列",
+                "features": ["NoOpPocket"],
+                "axis": "Z_Axis",
+                "occurrences": 6,
+                "angle": quantity("6.283185307179586", "angle"),
+            },
+            write_names=("NoOpPattern",),
+        ),
+    )
+    try:
+        snapshot = build_snapshot(doc, document_instance_id=document_id, base_revision=0)
+        manifest = compile_manifest(
+            snapshot,
+            CandidatePlan(
+                task_id=document_id,
+                summary="错误方向减料必须失败",
+                proposed_operations=operations,
+            ),
+        )
+        adapter = FreeCADDocumentAdapter(
+            doc,
+            document_instance_id=document_id,
+            base_revision=0,
+            checkpoint_root=root / document_id / "checkpoints",
+        )
+        adapter.begin_transaction(document_id)
+        adapter.apply_manifest(manifest)
+        report = adapter.validate_result(manifest)
+        assert not report.valid
+        assert report.checks["operations.effectful"] is False
+        adapter.abort_transaction()
+    finally:
+        App.closeDocument(doc.Name)
 
 
 def rectangle_recipe_case() -> tuple[Operation, ...]:
@@ -699,17 +793,17 @@ def main() -> None:
         cases = (
             ("l3-rectangle-pad", rectangle_recipe_case()),
             ("l3-circle-pad", circle_recipe_case()),
-            ("l3-base-pad-pocket", base_pad_pocket_recipe_case("l3-base-pad-pocket")),
-            ("l3-circular-flange", circular_flange_recipe_case("l3-circular-flange")),
+            ("l3-base-pad-pocket", base_pad_pocket_recipe_case("l2-l3-base-pad-pocket")),
+            ("l3-circular-flange", circular_flange_recipe_case("l2-l3-circular-flange")),
             ("l3-rectangle-revolve", rectangle_revolve_recipe_case()),
             ("l3-base-pad-datum-pad", base_pad_datum_pad_recipe_case()),
             (
                 "l3-pocket-mirror",
-                base_pad_through_pocket_mirror_recipe_case("l3-pocket-mirror"),
+                base_pad_through_pocket_mirror_recipe_case("l2-l3-pocket-mirror"),
             ),
-            ("l3-fin-pattern", base_pad_fin_linear_pattern_recipe_case("l3-fin-pattern")),
-            ("l3-chamfer", base_pad_edge_finish_recipe_case("l3-chamfer", "chamfer")),
-            ("l3-fillet", base_pad_edge_finish_recipe_case("l3-fillet", "fillet")),
+            ("l3-fin-pattern", base_pad_fin_linear_pattern_recipe_case("l2-l3-fin-pattern")),
+            ("l3-chamfer", base_pad_edge_finish_recipe_case("l2-l3-chamfer", "chamfer")),
+            ("l3-fillet", base_pad_edge_finish_recipe_case("l2-l3-fillet", "fillet")),
             ("pocket", pocket_case("l2-pocket")),
             ("hole-polar", hole_pattern_case("l2-hole-polar")),
             ("revolve", revolve_case()),
@@ -722,6 +816,8 @@ def main() -> None:
         for case_id, operations in cases:
             apply_new_case(case_id, operations, root)
             print(f"L2_CASE_OK={case_id}")
+        assert_noop_subtractive_pattern_is_rejected(root)
+        print("L2_NOOP_SUBTRACTIVE_REJECTED")
     print("SEMACAD_L2_CAPABILITIES_OK")
 
 
