@@ -33,7 +33,16 @@ fi
 "${SCRIPT_DIR}/verify_release_bundle.sh" "${APP}" --pre-notarization
 
 STAGING=$(mktemp -d -t semacad-dmg.XXXXXX)
-trap 'rm -rf "${STAGING}"' EXIT
+cleanup_staging() {
+  # Release resources are intentionally read-only. Restore write permission
+  # only inside the exact mktemp directory so cleanup remains quiet and
+  # complete without weakening the source App bundle.
+  if [[ -d "${STAGING}" ]]; then
+    chmod -R u+w "${STAGING}" 2>/dev/null || true
+    rm -rf "${STAGING}"
+  fi
+}
+trap cleanup_staging EXIT
 ditto "${APP}" "${STAGING}/semaCAD.app"
 codesign --verify --deep --strict --verbose=4 "${STAGING}/semaCAD.app"
 ln -s /Applications "${STAGING}/Applications"

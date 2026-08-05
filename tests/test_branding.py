@@ -142,6 +142,9 @@ class BrandingTests(unittest.TestCase):
             creator.index("hdiutil create"),
             creator.index('codesign --force --timestamp --sign "${IDENTITY}"'),
         )
+        self.assertIn("cleanup_staging()", creator)
+        self.assertIn('chmod -R u+w "${STAGING}"', creator)
+        self.assertIn('rm -rf "${STAGING}"', creator)
         self.assertIn("codesign --verify --verbose=2", creator)
         self.assertIn("--type open", notarizer)
         self.assertIn("context:primary-signature", notarizer)
