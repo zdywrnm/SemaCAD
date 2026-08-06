@@ -158,6 +158,9 @@ class DocumentObserver:
     def slotActivateDocument(self, _document) -> None:
         self.controller.document_activated(_document)
 
+    def slotFinishSaveDocument(self, document, _filepath=None) -> None:
+        self.controller.document_saved(document)
+
     def slotDeletedDocument(self, document) -> None:
         self.controller.document_closed(document)
 
@@ -1029,6 +1032,28 @@ class SemaCADController(QtCore.QObject):
         except Exception:
             return
         self._render_document_session(document)
+
+    def document_saved(self, document) -> None:
+        """Refresh the persistent resource binding after Save or Save As."""
+
+        if document is None:
+            return
+        try:
+            store = self._companion_store()
+            document_instance_id, revision, filename, resource_id, source_digest = (
+                self._document_identity(document, store)
+            )
+            store.upsert_document(
+                document_instance_id,
+                resource_id=resource_id,
+                source_digest=source_digest,
+                local_path_hint=filename,
+                base_revision=revision,
+            )
+        except Exception:
+            # Saving the CAD file must remain usable even if Agent persistence is
+            # unavailable; Store preflight will surface the storage failure.
+            return
 
     def _render_document_session(self, document) -> None:
         if self._dock is None:

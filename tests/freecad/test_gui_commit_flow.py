@@ -287,14 +287,18 @@ def main() -> None:
     # FreeCAD's observer sends the object (and optionally a property name),
     # not a separate document argument, for object lifecycle callbacks.
     observer_calls = []
+    observer_save_calls = []
     observer = DocumentObserver(type("Recorder", (), {
-        "notify_document_changed": lambda _self, value: observer_calls.append(value)
+        "notify_document_changed": lambda _self, value: observer_calls.append(value),
+        "document_saved": lambda _self, value: observer_save_calls.append(value),
     })())
     observed = type("Observed", (), {"Document": document})()
     observer.slotCreatedObject(observed)
     observer.slotChangedObject(observed, "Label")
     observer.slotDeletedObject(observed)
+    observer.slotFinishSaveDocument(document, str(user_file))
     assert observer_calls == [document, document, document]
+    assert observer_save_calls == [document]
 
     # Compile/Shadow diagnostics may be sent back for at most three model
     # revisions, but local paths and raw unexpected exception text must never
@@ -417,6 +421,29 @@ def main() -> None:
     assert reconciled_identity[:2] == ("existing-recovered-document", 7)
     assert reconciled_identity[:2] != provisional_identity[:2]
     App.closeDocument(identity_document.Name)
+
+    # Save As keeps the logical document session. Refreshing the Store binding
+    # must let the new file restore the same Agent run after the document closes.
+    save_as_document = App.newDocument("SemaCADSaveAsIdentity", "Save As identity")
+    controller._document_state[id(save_as_document)] = ("save-as-document", 3)
+    first_save_path = test_root / "save-as-original.FCStd"
+    save_as_document.saveAs(str(first_save_path))
+    controller.document_saved(save_as_document)
+    second_save_path = test_root / "save-as-final.FCStd"
+    save_as_document.saveAs(str(second_save_path))
+    controller.document_saved(save_as_document)
+    second_stat = second_save_path.stat()
+    assert store.find_document_instance(
+        resource_id=f"{second_stat.st_dev}:{second_stat.st_ino}",
+        source_digest=file_digest(second_save_path),
+    ) == ("save-as-document", 3)
+    App.closeDocument(save_as_document.Name)
+    reopened_save_as = App.openDocument(str(second_save_path), True)
+    assert controller._document_identity(reopened_save_as, store)[:2] == (
+        "save-as-document",
+        3,
+    )
+    App.closeDocument(reopened_save_as.Name)
 
     # A STALE_BASE failure means the local checkpoint no longer represents the
     # manifest's source document. A model revision cannot repair that boundary
