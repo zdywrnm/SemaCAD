@@ -169,7 +169,8 @@ cp "${RELEASE_NOTES}" "${APPCAST_ARCHIVE_DIRECTORY}/${DMG:t:r}.md"
   -o "${APPCAST_ARCHIVE_DIRECTORY}/appcast-beta.xml" \
   "${APPCAST_ARCHIVE_DIRECTORY}"
 APPCAST="${APPCAST_ARCHIVE_DIRECTORY}/appcast-beta.xml"
-if ! rg -q 'sparkle:signature=' "${APPCAST}"; then
+if ! rg -q 'sparkle:edSignature=' "${APPCAST}" || \
+   ! rg -q '<!-- sparkle-signatures:' "${APPCAST}"; then
   print -u2 "Generated appcast is not signed"
   exit 10
 fi
