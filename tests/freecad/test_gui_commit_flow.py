@@ -393,6 +393,99 @@ def main() -> None:
     assert len(revision_requests) == 2
     assert controller.agent.state(revision_task).phase.value == "BLOCKED"
 
+    # Document activation can happen before FreeCAD has populated FileName.
+    # Once a saved file becomes identifiable, a provisional UUID must reconcile
+    # to the existing Store identity rather than fork the same document history.
+    identity_document = App.newDocument(
+        "SemaCADIdentityReconciliation", "Identity reconciliation"
+    )
+    provisional_identity = controller._document_identity(identity_document, store)
+    assert provisional_identity[2] is None
+    identity_file = test_root / "identity-reconciliation.FCStd"
+    identity_document.saveAs(str(identity_file))
+    identity_stat = identity_file.stat()
+    identity_resource = f"{identity_stat.st_dev}:{identity_stat.st_ino}"
+    identity_digest = file_digest(identity_file)
+    store.upsert_document(
+        "existing-recovered-document",
+        resource_id=identity_resource,
+        source_digest=identity_digest,
+        local_path_hint=str(identity_file),
+        base_revision=7,
+    )
+    reconciled_identity = controller._document_identity(identity_document, store)
+    assert reconciled_identity[:2] == ("existing-recovered-document", 7)
+    assert reconciled_identity[:2] != provisional_identity[:2]
+    App.closeDocument(identity_document.Name)
+
+    # A STALE_BASE failure means the local checkpoint no longer represents the
+    # manifest's source document. A model revision cannot repair that boundary
+    # mismatch, so the controller must stop locally without sending any CAD
+    # details back to the provider.
+    stale_task = "gui-stale-shadow-test"
+    stale_plan = CandidatePlan(
+        task_id=stale_task,
+        summary="恢复文档的孔径修改",
+        proposed_operations=(),
+    )
+    controller._plan_sources[stale_task] = PlanSession(
+        document=document,
+        snapshot=snapshot,
+        provider_context=ProviderContext(
+            task_id=stale_task,
+            document_instance_id=document_id,
+            base_revision=0,
+            objects=(),
+            bound_refs=(),
+            capabilities=("L2:set_parameter",),
+            disclosure_categories=("capability.schema",),
+        ),
+        original_prompt="把孔径改为 8 毫米",
+    )
+    stale_state = controller.agent.submit(
+        "把孔径改为 8 毫米",
+        "plan",
+        "high",
+        document_instance_id=document_id,
+        base_revision=0,
+        task_id=stale_task,
+    )
+    stale_state = controller.agent.accept_candidate(
+        stale_plan,
+        task_id=stale_task,
+        generation=stale_state.generation,
+        document_instance_id=document_id,
+        base_revision=0,
+        provider_revision=1,
+    )
+    stale_state = controller.agent.execute_plan(
+        stale_task,
+        stale_state.candidate_revision,
+        stale_state.generation,
+    )
+    stale_state = controller.agent.begin_shadow(stale_task, harness_revision=0)
+    controller._document_state[id(document)] = (document_id, 0)
+    stale_requests = []
+    controller.runtime_request = lambda method, params, on_success, on_failure: stale_requests.append(
+        (method, params)
+    )
+    controller._shadow_failed(
+        stale_task,
+        stale_state.generation,
+        document_id,
+        0,
+        document,
+        stale_plan,
+        SemaError(
+            ErrorCode.STALE_BASE,
+            "shadow checkpoint does not match manifest base",
+        ),
+        dock,
+    )
+    assert stale_requests == []
+    assert controller.agent.state(stale_task).phase.value == "BLOCKED"
+    assert controller._plan_sources[stale_task].revision_count == 0
+
     user_revision_task = "gui-user-revision-test"
     user_revision_plan = CandidatePlan(
         task_id=user_revision_task,

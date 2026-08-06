@@ -108,6 +108,7 @@ if (( RESUME_PREPARED == 0 )); then
   "${REPO_DIR}/scripts/test_benchmarks.sh" "${APP}"
   "${REPO_DIR}/scripts/test_shadow_sandbox.sh" "${APP}"
   "${REPO_DIR}/scripts/test_gui_commit_flow.sh" "${APP}"
+  "${REPO_DIR}/scripts/test_recovered_checkpoint_roundtrip.sh" "${APP}"
   "${REPO_DIR}/scripts/clean_test_bytecode.sh" "${APP}"
 
   "${REPO_DIR}/scripts/sign_release.sh" \

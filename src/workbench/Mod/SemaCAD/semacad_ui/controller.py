@@ -181,6 +181,7 @@ class SemaCADController(QtCore.QObject):
         self._turn_submissions: dict[str, ConversationSubmission] = {}
         self._requests: set[QtCore.QThread] = set()
         self._document_state: dict[int, tuple[str, int]] = {}
+        self._provisional_documents: set[int] = set()
         self._plan_sources: dict[str, PlanSession] = {}
         self._pending_preview: PendingPreview | None = None
         self._pending_previews: dict[str, PendingPreview] = {}
@@ -515,6 +516,7 @@ class SemaCADController(QtCore.QObject):
         self._visible_history.clear()
         self._turn_submissions.clear()
         self._document_state.clear()
+        self._provisional_documents.clear()
         self._hydrated_documents.clear()
         self._latest_task_by_document.clear()
         self._plan_sources.clear()
@@ -933,13 +935,28 @@ class SemaCADController(QtCore.QObject):
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(chunk)
             source_digest = digest.hexdigest()
-        if id(doc) not in self._document_state:
-            existing = store.find_document_instance(
-                resource_id=resource_id,
-                source_digest=source_digest,
-            )
-            self._document_state[id(doc)] = existing or (str(uuid.uuid4()), 0)
-        document_instance_id, revision = self._document_state[id(doc)]
+        document_key = id(doc)
+        existing = store.find_document_instance(
+            resource_id=resource_id,
+            source_digest=source_digest,
+        )
+        if document_key not in self._document_state:
+            if existing is None:
+                self._document_state[document_key] = (str(uuid.uuid4()), 0)
+                self._provisional_documents.add(document_key)
+            else:
+                self._document_state[document_key] = existing
+        elif document_key in self._provisional_documents and existing is not None:
+            previous_id, _previous_revision = self._document_state[document_key]
+            # A document can be activated before FreeCAD has populated FileName.
+            # Reconcile that temporary identity once the saved resource becomes
+            # visible, but never silently move an already-running model task.
+            if self.agent.active_for_document(previous_id) is None:
+                self._document_state[document_key] = existing
+                self._provisional_documents.discard(document_key)
+                self._hydrated_documents.discard(previous_id)
+                self._latest_task_by_document.pop(previous_id, None)
+        document_instance_id, revision = self._document_state[document_key]
         self._hydrate_document_session(doc, document_instance_id, revision, store)
         return document_instance_id, revision, filename, resource_id, source_digest
 
@@ -1298,6 +1315,11 @@ class SemaCADController(QtCore.QObject):
                 checkpoint_root=store.checkpoint_root,
                 store=store,
             )
+            if adapter.base_fingerprint(manifest) != manifest.base_fingerprint:
+                raise SemaError(
+                    ErrorCode.STALE_BASE,
+                    "live document no longer matches the candidate plan base",
+                )
             preview_directory = store.preview_root / manifest.document_instance_id / manifest.operation_id
             preview_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             base_path = preview_directory / "base.FCStd"
@@ -1321,6 +1343,13 @@ class SemaCADController(QtCore.QObject):
                 timeout_seconds=60,
             )
         except Exception as error:
+            if self._is_stale_base_error(error):
+                self._block_run(
+                    task_id,
+                    "当前文档与候选计划的本地基态不再一致；旧计划和预览已失效，请重新发送建模请求。",
+                    dock,
+                )
+                return
             self._request_plan_revision(task_id, plan, "compile", error, dock)
             return
         state = self.agent.begin_shadow(task_id, harness_revision=source.revision_count)
@@ -1388,6 +1417,13 @@ class SemaCADController(QtCore.QObject):
             != (document_instance_id, base_revision)
         ):
             self._block_run(task_id, "Shadow 返回时文档身份已变化，请重新生成计划。", dock)
+            return
+        if self._is_stale_base_error(message):
+            self._block_run(
+                task_id,
+                "当前文档与本地试算基态不再一致；旧计划和预览已失效，请重新发送建模请求。",
+                dock,
+            )
             return
         self._request_plan_revision(task_id, plan, "shadow", message, dock)
 
@@ -1538,6 +1574,13 @@ class SemaCADController(QtCore.QObject):
         ):
             message = "The local Harness rejected the candidate plan."
         return code, message
+
+    @staticmethod
+    def _is_stale_base_error(error: object) -> bool:
+        if isinstance(error, SemaError):
+            return error.code is ErrorCode.STALE_BASE
+        prefix, separator, _remainder = str(error).partition(":")
+        return bool(separator and prefix == ErrorCode.STALE_BASE.value)
 
     def _request_plan_revision(
         self,
@@ -1731,7 +1774,9 @@ class SemaCADController(QtCore.QObject):
             self._send_provider_request(task_id, state.prompt, self._dock)
 
     def document_closed(self, document) -> None:
-        identity = self._document_state.pop(id(document), None)
+        document_key = id(document)
+        identity = self._document_state.pop(document_key, None)
+        self._provisional_documents.discard(document_key)
         if identity is None:
             return
         self._clear_geometry_preview(document)
