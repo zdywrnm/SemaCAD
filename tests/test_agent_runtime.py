@@ -467,6 +467,51 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertNotIn("create_body", encoded)
         self.assertNotIn("inspect_document", encoded)
 
+    def test_deepseek_turn_retries_prose_with_thinking_compatible_tool_choice(self) -> None:
+        responses = [
+            {
+                "choices": [{"message": {
+                    "content": "这段自由文本不能直接成为可见回复。",
+                    "reasoning_content": "private-first-pass",
+                }}]
+            },
+            {
+                "choices": [{"message": {
+                    "content": "",
+                    "reasoning_content": "private-tool-pass",
+                    "tool_calls": [{
+                        "id": "reply-after-prose",
+                        "type": "function",
+                        "function": {
+                            "name": "reply_to_user",
+                            "arguments": json.dumps({"message": "点击空文件即可新建空文档。"}),
+                        },
+                    }],
+                }}]
+            },
+        ]
+        bodies: list[dict[str, object]] = []
+
+        def opener(req, timeout):
+            bodies.append(json.loads(req.data.decode("utf-8")))
+            return FakeHttpResponse(responses.pop(0))
+
+        reply = DeepSeekProvider(opener=opener).turn(
+            api_key="secret",
+            prompt="如何新建空文档？",
+            app_help_context=app_help(),
+            reasoning_effort="high",
+        )
+
+        self.assertIsInstance(reply.result, AssistantReply)
+        self.assertEqual(reply.result.message, "点击空文件即可新建空文档。")
+        self.assertEqual([body["tool_choice"] for body in bodies], ["auto", "auto"])
+        self.assertEqual(
+            bodies[1]["messages"][-2]["reasoning_content"],
+            "private-first-pass",
+        )
+        self.assertNotIn("private-first-pass", repr(reply))
+
     def test_deepseek_turn_can_promote_only_through_typed_tool(self) -> None:
         raw = {
             "choices": [{"message": {
@@ -813,7 +858,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("never invent a value", system_prompt)
         self.assertIn("divide millimetres by 1000", system_prompt)
 
-    def test_exact_circular_flange_l2_sequence_is_forced_to_maintained_recipe(self) -> None:
+    def test_exact_circular_flange_l2_sequence_is_redirected_to_maintained_recipe(self) -> None:
         recipe_arguments = circular_flange_recipe_arguments()
         bypass_candidate = expand_recipe(
             "recipe_circular_flange_hole_pattern",
@@ -882,13 +927,7 @@ class AgentRuntimeTests(unittest.TestCase):
             thinking=True,
         )
         self.assertEqual(len(bodies), 2)
-        self.assertEqual(
-            bodies[1]["tool_choice"],
-            {
-                "type": "function",
-                "function": {"name": "recipe_circular_flange_hole_pattern"},
-            },
-        )
+        self.assertEqual(bodies[1]["tool_choice"], "auto")
         revision = json.loads(bodies[1]["messages"][-1]["content"])
         self.assertEqual(revision["status"], "revision_required")
         self.assertEqual(revision["recipe"], "recipe_circular_flange_hole_pattern")
@@ -1075,8 +1114,5 @@ class AgentRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(reply.candidate_plan.clarification_questions, ("请提供尺寸",))
         self.assertEqual(bodies[0]["tool_choice"], "auto")
-        self.assertEqual(
-            bodies[1]["tool_choice"],
-            {"type": "function", "function": {"name": "propose_candidate_plan"}},
-        )
+        self.assertEqual(bodies[1]["tool_choice"], "auto")
         self.assertNotIn("自由文本不能成为计划", json.dumps(bodies[1], ensure_ascii=False))

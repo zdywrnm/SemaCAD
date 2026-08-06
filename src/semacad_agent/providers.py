@@ -637,7 +637,6 @@ class DeepSeekProvider:
             },
         ]
         tools = conversation_result_tools()
-        force_tool = False
         deadline = time.monotonic() + MAX_PROVIDER_PLANNING_SECONDS
         revisions = 0
         for _ in range(4):
@@ -648,7 +647,10 @@ class DeepSeekProvider:
                 "model": self.model,
                 "messages": conversation,
                 "tools": tools,
-                "tool_choice": "required" if force_tool else "auto",
+                # DeepSeek Thinking rejects tool_choice="required". Keep the
+                # strict tools available and constrain retries through the
+                # protocol prompt while leaving selection in supported auto mode.
+                "tool_choice": "auto",
                 "stream": False,
                 "thinking": {"type": "enabled"},
                 "reasoning_effort": reasoning_effort,
@@ -679,7 +681,6 @@ class DeepSeekProvider:
                         "content": "Return exactly one schema-constrained result tool now.",
                     }
                 )
-                force_tool = True
                 continue
             if not isinstance(calls, list) or len(calls) != 1:
                 raise SemaError(
@@ -718,7 +719,6 @@ class DeepSeekProvider:
                         ),
                     }
                 )
-                force_tool = True
                 continue
             # Do not return the assistant message or continuation: that would let raw
             # reasoning escape this one Provider protocol execution.
@@ -876,7 +876,7 @@ class DeepSeekProvider:
                         "type": "function",
                         "function": {"name": forced_terminal_tool},
                     }
-                    if forced_terminal_tool is not None
+                    if not thinking and forced_terminal_tool is not None
                     else "auto"
                 ),
                 "stream": False,
