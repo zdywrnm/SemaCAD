@@ -82,7 +82,13 @@ def _shape_summary(obj: Any) -> dict[str, Any] | None:
     shape = getattr(obj, "Shape", None)
     if shape is None or getattr(shape, "isNull", lambda: True)():
         return None
-    bound = shape.BoundBox
+    # Shape.BoundBox may reuse display triangulation cached by the GUI.  The
+    # isolated Shadow process has no such cache, so identical B-Reps can yield
+    # different loose boxes and therefore different safety fingerprints.
+    # optimalBoundingBox() evaluates the geometry itself and is stable across
+    # GUI and headless runtimes.
+    optimal_bounding_box = getattr(shape, "optimalBoundingBox", None)
+    bound = optimal_bounding_box() if callable(optimal_bounding_box) else shape.BoundBox
     return {
         "area": {"dimension": "area", "siValue": square_millimetres_to_square_metres(shape.Area)},
         "bbox": {
