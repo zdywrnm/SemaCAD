@@ -161,6 +161,7 @@ cp "${RELEASE_NOTES}" "${APPCAST_ARCHIVE_DIRECTORY}/${DMG:t:r}.md"
 "${SPARKLE_BIN}/generate_appcast" \
   --account "${SPARKLE_KEY_ACCOUNT}" \
   --download-url-prefix "https://github.com/zdywrnm/SemaCAD/releases/download/${RELEASE_TAG}/" \
+  --release-notes-url-prefix "https://zdywrnm.github.io/SemaCAD/" \
   --link "https://github.com/zdywrnm/SemaCAD/releases/tag/${RELEASE_TAG}" \
   --channel "${CHANNEL}" \
   --versions "${BUILD_ID}" \
@@ -174,6 +175,36 @@ if ! rg -q 'sparkle:edSignature=' "${APPCAST}" || \
   print -u2 "Generated appcast is not signed"
   exit 10
 fi
+EXPECTED_ENCLOSURE_URL="https://github.com/zdywrnm/SemaCAD/releases/download/${RELEASE_TAG}/${DMG:t}"
+ENCLOSURE_SIGNATURE=$(xmllint --xpath \
+  "string((//*[local-name()='enclosure' and @url='${EXPECTED_ENCLOSURE_URL}'])[1]/@*[local-name()='edSignature'])" \
+  "${APPCAST}")
+ENCLOSURE_LENGTH=$(xmllint --xpath \
+  "string((//*[local-name()='enclosure' and @url='${EXPECTED_ENCLOSURE_URL}'])[1]/@length)" \
+  "${APPCAST}")
+APPCAST_RELEASE_NOTES="${APPCAST_ARCHIVE_DIRECTORY}/${DMG:t:r}.md"
+EXPECTED_RELEASE_NOTES_URL="https://zdywrnm.github.io/SemaCAD/${APPCAST_RELEASE_NOTES:t}"
+RELEASE_NOTES_URL=$(xmllint --xpath \
+  "string((//*[local-name()='releaseNotesLink'])[1])" "${APPCAST}")
+RELEASE_NOTES_SIGNATURE=$(xmllint --xpath \
+  "string((//*[local-name()='releaseNotesLink'])[1]/@*[local-name()='edSignature'])" \
+  "${APPCAST}")
+RELEASE_NOTES_LENGTH=$(xmllint --xpath \
+  "string((//*[local-name()='releaseNotesLink'])[1]/@*[local-name()='length'])" \
+  "${APPCAST}")
+if [[ -z "${ENCLOSURE_SIGNATURE}" || "${ENCLOSURE_LENGTH}" != "${BYTES}" || \
+      -z "${RELEASE_NOTES_SIGNATURE}" || \
+      "${RELEASE_NOTES_URL}" != "${EXPECTED_RELEASE_NOTES_URL}" || \
+      "${RELEASE_NOTES_LENGTH}" != "$(stat -f %z "${APPCAST_RELEASE_NOTES}")" ]]; then
+  print -u2 "Generated appcast signatures, lengths, or release notes URL are invalid"
+  exit 10
+fi
+"${SPARKLE_BIN}/sign_update" --account "${SPARKLE_KEY_ACCOUNT}" \
+  --verify "${APPCAST}"
+"${SPARKLE_BIN}/sign_update" --account "${SPARKLE_KEY_ACCOUNT}" \
+  --verify "${ARCHIVE_DMG}" "${ENCLOSURE_SIGNATURE}"
+"${SPARKLE_BIN}/sign_update" --account "${SPARKLE_KEY_ACCOUNT}" \
+  --verify "${APPCAST_RELEASE_NOTES}" "${RELEASE_NOTES_SIGNATURE}"
 
 gh release create "${RELEASE_TAG}" \
   --repo zdywrnm/SemaCAD \
@@ -197,8 +228,10 @@ if [[ "${REMOTE_HASH}" != "${HASH}" || "${REMOTE_BYTES}" != "${BYTES}" ]]; then
 fi
 
 PAGES_APPCAST="${PAGES_WORKTREE}/appcast-beta.xml"
+PAGES_RELEASE_NOTES="${PAGES_WORKTREE}/${APPCAST_RELEASE_NOTES:t}"
 cp "${APPCAST}" "${PAGES_APPCAST}"
-git -C "${PAGES_WORKTREE}" add appcast-beta.xml
+cp "${APPCAST_RELEASE_NOTES}" "${PAGES_RELEASE_NOTES}"
+git -C "${PAGES_WORKTREE}" add appcast-beta.xml "${PAGES_RELEASE_NOTES:t}"
 git -C "${PAGES_WORKTREE}" commit -m "Publish ${RELEASE_TAG} beta appcast"
 git -C "${PAGES_WORKTREE}" push origin HEAD:gh-pages
 

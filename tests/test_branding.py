@@ -164,6 +164,28 @@ class BrandingTests(unittest.TestCase):
         self.assertIn("sparkle:edSignature=", release)
         self.assertIn("sparkle-signatures:", release)
         self.assertNotIn("'sparkle:signature='", release)
+        self.assertEqual(release.count('"${SPARKLE_BIN}/sign_update"'), 3)
+        self.assertIn(
+            '--release-notes-url-prefix "https://zdywrnm.github.io/SemaCAD/"',
+            release,
+        )
+        self.assertIn('--verify "${APPCAST}"', release)
+        self.assertIn(
+            '--verify "${ARCHIVE_DMG}" "${ENCLOSURE_SIGNATURE}"', release
+        )
+        self.assertIn(
+            '--verify "${APPCAST_RELEASE_NOTES}" "${RELEASE_NOTES_SIGNATURE}"',
+            release,
+        )
+        self.assertIn('and @url=\'${EXPECTED_ENCLOSURE_URL}\'', release)
+        self.assertIn('"${ENCLOSURE_LENGTH}" != "${BYTES}"', release)
+        self.assertIn('"${RELEASE_NOTES_URL}" != "${EXPECTED_RELEASE_NOTES_URL}"', release)
+        self.assertIn('"${RELEASE_NOTES_LENGTH}" != "$(stat -f %z', release)
+        self.assertIn('cp "${APPCAST_RELEASE_NOTES}" "${PAGES_RELEASE_NOTES}"', release)
+        self.assertIn(
+            'git -C "${PAGES_WORKTREE}" add appcast-beta.xml "${PAGES_RELEASE_NOTES:t}"',
+            release,
+        )
         self.assertIn("--artifact-bytes", release)
         self.assertIn("--artifact-sha256", release)
         self.assertLess(release.index("--artifact-sha256"), release.index("gh release create"))
