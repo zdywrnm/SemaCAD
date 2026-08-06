@@ -40,6 +40,16 @@ SUPPORTED_TYPE_PREFIXES = (
     "Sketcher::SketchObject",
 )
 
+BENIGN_OBJECT_STATES = frozenset({"Up-to-date", "Expanded"})
+
+
+def _diagnostic_states(obj: Any) -> tuple[str, ...]:
+    return tuple(
+        rendered
+        for item in getattr(obj, "State", [])
+        if (rendered := str(item)) not in BENIGN_OBJECT_STATES
+    )
+
 
 def _serialize_property(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, str)):
@@ -85,10 +95,10 @@ def _shape_summary(obj: Any) -> dict[str, Any] | None:
     # Shape.BoundBox may reuse display triangulation cached by the GUI.  The
     # isolated Shadow process has no such cache, so identical B-Reps can yield
     # different loose boxes and therefore different safety fingerprints.
-    # optimalBoundingBox() evaluates the geometry itself and is stable across
-    # GUI and headless runtimes.
+    # optimalBoundingBox(False) evaluates the geometry itself without reusing
+    # GUI triangulation and is stable across GUI and headless runtimes.
     optimal_bounding_box = getattr(shape, "optimalBoundingBox", None)
-    bound = optimal_bounding_box() if callable(optimal_bounding_box) else shape.BoundBox
+    bound = optimal_bounding_box(False) if callable(optimal_bounding_box) else shape.BoundBox
     return {
         "area": {"dimension": "area", "siValue": square_millimetres_to_square_metres(shape.Area)},
         "bbox": {
@@ -276,7 +286,7 @@ def build_snapshot(
     objects: list[SnapshotObject] = []
     diagnostics: list[str] = []
     for obj in doc.Objects:
-        errors = tuple(str(item) for item in getattr(obj, "State", []) if str(item) not in {"Up-to-date"})
+        errors = _diagnostic_states(obj)
         if errors:
             diagnostics.extend(f"{obj.Name}: {item}" for item in errors)
         objects.append(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from semacad_freecad.snapshot import _shape_summary
+from semacad_freecad.snapshot import _diagnostic_states, _shape_summary
 
 
 class _Box:
@@ -20,7 +20,7 @@ class _Shape:
         self.Edges = tuple(range(12))
         self.Faces = tuple(range(8))
         self.Solids = (object(),)
-        self.optimal_calls = 0
+        self.optimal_calls: list[bool] = []
 
     def isNull(self) -> bool:
         return False
@@ -28,8 +28,8 @@ class _Shape:
     def isValid(self) -> bool:
         return True
 
-    def optimalBoundingBox(self):
-        self.optimal_calls += 1
+    def optimalBoundingBox(self, use_triangulation: bool):
+        self.optimal_calls.append(use_triangulation)
         return _Box(80.0, 80.0000002, 10.0)
 
 
@@ -50,7 +50,13 @@ class SnapshotShapeSummaryTests(unittest.TestCase):
         assert summary is not None
         self.assertEqual(summary["bbox"]["xLength"]["siValue"], "0.08")
         self.assertEqual(summary["bbox"]["yLength"]["siValue"], "0.0800000002")
-        self.assertEqual(obj.Shape.optimal_calls, 1)
+        self.assertEqual(obj.Shape.optimal_calls, [False])
+
+    def test_gui_expansion_state_is_not_a_model_diagnostic(self) -> None:
+        class StatefulObject:
+            State = ("Up-to-date", "Expanded", "Invalid")
+
+        self.assertEqual(_diagnostic_states(StatefulObject()), ("Invalid",))
 
 
 if __name__ == "__main__":
